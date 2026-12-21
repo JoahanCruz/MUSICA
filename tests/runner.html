@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Música Tío - Test Runner</title>
+</head>
+<body>
+  <pre id="out">Ejecutando pruebas...</pre>
+  <script type="module">
+    import { clearRegisteredTests, getRegisteredTests } from './test-harness.js';
+
+    const ALL_SUITES = [
+      'scanner',
+      'library-db',
+      'usb-transfer',
+      'music-sources',
+      'dsp-engine',
+      'updater',
+      'app-integration',
+    ];
+
+    async function run() {
+      const params = new URLSearchParams(location.search);
+      const requested = (params.get('suite') || 'all').split(',').map((s) => s.trim()).filter(Boolean);
+      const suitesToRun = requested.includes('all') ? ALL_SUITES : requested;
+
+      const results = [];
+      let passed = 0;
+      let failed = 0;
+
+      for (const suite of suitesToRun) {
+        clearRegisteredTests();
+        try {
+          await import(`./${suite}.test.js?t=${Date.now()}`);
+        } catch (err) {
+          failed += 1;
+          results.push({
+            suite,
+            name: `[carga de módulo ${suite}.test.js]`,
+            status: 'FAIL',
+            error: String(err?.stack || err?.message || err),
+          });
+          continue;
+        }
+
+        const suiteTests = getRegisteredTests();
+        if (suiteTests.length === 0) {
+          failed += 1;
+          results.push({
+            suite,
+            name: `[sin pruebas registradas en ${suite}]`,
+            status: 'FAIL',
+            error: 'No se registró ninguna prueba en la suite.',
+          });
+          continue;
+        }
+
+        for (const t of suiteTests) {
+          try {
+            await t.fn();
+            passed += 1;
+            results.push({ suite, name: t.name, status: 'PASS' });
+          } catch (err) {
+            failed += 1;
+            results.push({
+              suite,
+              name: t.name,
+              status: 'FAIL',
+              error: String(err?.stack || err?.message || err),
+            });
+          }
+        }
+      }
+
+      const payload = { passed, failed, results };
+      document.getElementById('out').textContent = JSON.stringify(payload, null, 2);
+
+      try {
+        await fetch('/__test_results__', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      } catch {
+        // Ignorado cuando se abre manualmente sin run_tests.py
+      }
+    }
+
+    run();
+  </script>
+</body>
+</html>
