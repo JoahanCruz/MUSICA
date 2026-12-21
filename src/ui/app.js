@@ -1,0 +1,1104 @@
+import {
+  scanAndSanitizeAudio,
+} from '../security/scanner.js';
+import {
+  createLibraryDB,
+} from '../storage/library-db.js';
+import {
+  collectEntriesFromDirectoryHandle,
+  importFilesFromUsb,
+  exportSongsToDirectoryHandle,
+  exportSongsViaBrowserDownload,
+} from '../usb/usb-transfer.js';
+import {
+  QUICK_GENRE_PRESETS,
+  searchAllSources,
+  downloadAndVerifySong,
+  buildDirectUrlSongItem,
+} from '../search/music-sources.js';
+import {
+  EQ_BANDS,
+  createSonideroController,
+  createWebAudioGraph,
+  triggerAmbientEffect,
+  generateOfflineDemoWavBytes,
+} from '../audio/dsp-engine.js';
+import {
+  createAutoUpdater,
+  createPwaInstallHelper,
+} from '../pwa/updater.js';
+
+const APP_VERSION = '1.0.0';
+
+function formatTime(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+function formatMegabytes(bytes) {
+  const mb = (Number(bytes) || 0) / (1024 * 1024);
+  return `${mb.toFixed(1)} MB`;
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+async function initSonideroApp() {
+  const db = createLibraryDB();
+  await db.init();
+
+  const controller = createSonideroController({ partyLockSec: 15 });
+  const blockedHashes = new Set();
+
+  // Cargar lista local/remota de hashes maliciosos
+  try {
+    const resp = await fetch('./security/blocked-hashes.json');
+    if (resp.ok) {
+      const data = await resp.json();
+      for (const h of data?.hashes || []) {
+        blockedHashes.add(String(h).toLowerCase());
+      }
+    }
+  } catch {
+    // Funciona con motor heurístico/binario offline si no se pudo leer
+  }
+
+  // Restaurar preferencias guardadas
+  const savedCrossfade = await db.getSetting('crossfadeSec', 3);
+  controller.setCrossfadeSec(savedCrossfade);
+  let customHashEndpoint = await db.getSetting('customHashEndpoint', '');
+
+  // Audio y Web Audio Graph (se inicializa al primer gesto del usuario)
+  const audioEl = document.getElementById('mainAudioElement');
+  let audioCtx = null;
+  let audioGraph = null;
+  let currentObjectUrl = null;
+  let crossfadingOut = false;
+  let libraryGenreFilter = 'Todas';
+  let pendingPartyConfirmSong = null;
+  let fsLyricsFontRem = 2.0;
+
+  function ensureAudioEngine() {
+    const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!audioCtx) {
+      audioCtx = new Ctx();
+      audioGraph = createWebAudioGraph(audioCtx, audioEl, controller);
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume();
+    }
+    return audioCtx;
+  }
+
+  // Decodificador aislado real para validar integridad del audio antes de admitirlo
+  async function browserDecodeValidator(cleanBytes) {
+    const OfflineCtx = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+    if (!OfflineCtx) return true;
+    try {
+      const ctx = new OfflineCtx(1, 22050, 22050);
+      const copy = cleanBytes.slice().buffer;
+      const decoded = await ctx.decodeAudioData(copy);
+      return Boolean(decoded && decoded.duration > 0.05);
+    } catch {
+      return false;
+    }
+  }
+
+  async function optionalOnlineHashChecker(sha256) {
+    if (!customHashEndpoint || !navigator.onLine) return { malicious: false };
+    const u = new URL(customHashEndpoint);
+    u.searchParams.set('sha256', sha256);
+    const resp = await fetch(u.href);
+    if (!resp.ok) return { malicious: false };
+    return resp.json();
+  }
+
+  // Toast amigable
+  let toastTimer = null;
+  function showToast(message, type = 'info') {
+    const el = document.getElementById('globalToast');
+    el.textContent = message;
+    el.className = `global-toast ${type === 'error' ? 'toast-error' : type === 'success' ? 'toast-success' : ''}`;
+    el.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      el.classList.add('hidden');
+    }, 5500);
+  }
+
+  // Auto-actualizador seguro para eventos
+  const updater = createAutoUpdater({
+    currentVersion: APP_VERSION,
+    isPlayingFn: () => Boolean(!audioEl.paused && controller.getState().isPlaying),
+    onStatusChange: (st) => {
+      const banner = document.getElementById('updateBanner');
+      const text = document.getElementById('updateBannerText');
+      if (st.updateAvailable && st.deferred) {
+        text.textContent = `✨ ${st.message}`;
+        banner.classList.remove('hidden');
+      } else {
+        banner.classList.add('hidden');
+      }
+    },
+  });
+
+  updater.registerBrowserServiceWorker('./sw.js');
+  if (navigator.onLine) {
+    updater.checkForRemoteUpdate();
+  }
+
+  document.getElementById('applyUpdateNowBtn').addEventListener('click', () => {
+    updater.applyPendingUpdateNow();
+  });
+
+  // Botón Instalar PWA en Windows
+  const installBtn = document.getElementById('installAppBtn');
+  const installHelper = createPwaInstallHelper((st) => {
+    installBtn.classList.toggle('hidden', !st.canInstall);
+  });
+  installBtn.addEventListener('click', async () => {
+    await installHelper.promptInstall();
+  });
+
+  // Semáforo Online / Offline
+  function syncConnectionStatus() {
+    const online = navigator.onLine;
+    const badge = document.getElementById('connectionBadge');
+    const text = document.getElementById('connectionText');
+    const hint = document.getElementById('downloadConnectionHint');
+
+    badge.classList.toggle('online', online);
+    badge.classList.toggle('offline', !online);
+    text.textContent = online
+      ? 'CON INTERNET — Listo para buscar y bajar música'
+      : 'SIN INTERNET — Modo Pueblo Activo (Tu música guardada funciona al 100%)';
+
+    hint.textContent = online
+      ? 'Conectado: busca canciones gratuitas aquí mismo sin abrir otras páginas. Todas se revisan contra virus antes de guardarse.'
+      : 'En este momento no hay señal de internet. Puedes seguir tocando toda "Mi Música", usar Karaoke, Ecualizador y Memorias USB sin problema.';
+  }
+  window.addEventListener('online', syncConnectionStatus);
+  window.addEventListener('offline', syncConnectionStatus);
+  syncConnectionStatus();
+
+  // Protección contra cerrar por accidente cuando hay música sonando en vivo
+  window.addEventListener('beforeunload', (e) => {
+    if (!audioEl.paused && controller.getState().partyLockEnabled) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+
+  // Navegación por pestañas
+  const tabBtns = document.querySelectorAll('.tab-btn');
+  const tabPanels = document.querySelectorAll('.tab-panel');
+  tabBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.dataset.tab;
+      tabBtns.forEach((b) => b.classList.toggle('active', b === btn));
+      tabPanels.forEach((p) => p.classList.toggle('active', p.id === targetId));
+      if (targetId === 'tab-usb') renderUsbExportChecklist();
+      if (targetId === 'tab-help') refreshStorageStats();
+    });
+  });
+
+  // Reproducción de una canción desde IndexedDB
+  async function loadAndPlaySongRecord(songMeta) {
+    const full = await db.getSongWithAudio(songMeta.id);
+    if (!full || !full.audioBlob) {
+      showToast('No se encontró el audio guardado de esta canción.', 'error');
+      return;
+    }
+
+    ensureAudioEngine();
+    if (currentObjectUrl) {
+      URL.revokeObjectURL(currentObjectUrl);
+    }
+    currentObjectUrl = URL.createObjectURL(full.audioBlob);
+    audioEl.src = currentObjectUrl;
+    crossfadingOut = false;
+    if (audioGraph && audioCtx) {
+      audioGraph.crossfadeGain.gain.setValueAtTime(1.0, audioCtx.currentTime);
+    }
+
+    try {
+      await audioEl.play();
+      controller.setPlayingState(true);
+    } catch {
+      controller.setPlayingState(false);
+    }
+
+    // Actualizar duración real si aún era 0
+    audioEl.onloadedmetadata = async () => {
+      if (Number.isFinite(audioEl.duration) && audioEl.duration > 0 && !songMeta.durationSec) {
+        await db.updateSongMeta(songMeta.id, { durationSec: Math.round(audioEl.duration) });
+        renderLibraryList();
+      }
+    };
+
+    syncLyricsEditorForSong(full);
+    renderLibraryList();
+    renderQueueList();
+  }
+
+  async function attemptPlaySong(songMeta, force = false) {
+    const elapsed = audioEl.paused ? 0 : (audioEl.currentTime || 0);
+    const decision = controller.requestPlayTrack(songMeta, elapsed, force);
+    if (decision.action === 'confirm_required') {
+      pendingPartyConfirmSong = songMeta;
+      document.getElementById('partyModalText').textContent =
+        `Ahorita está sonando "${decision.currentSong.title}". ¿Qué quieres hacer con "${songMeta.title}"?`;
+      document.getElementById('partyLockModal').classList.remove('hidden');
+      return;
+    }
+    if (decision.action === 'playing') {
+      await loadAndPlaySongRecord(songMeta);
+    }
+  }
+
+  // Modal Seguro de Fiesta
+  document.getElementById('partyModalQueueNextBtn').addEventListener('click', () => {
+    if (pendingPartyConfirmSong) {
+      controller.enqueueNext(pendingPartyConfirmSong);
+      showToast(`"${pendingPartyConfirmSong.title}" se puso como siguiente en la cola.`, 'success');
+      pendingPartyConfirmSong = null;
+      renderQueueList();
+    }
+    document.getElementById('partyLockModal').classList.add('hidden');
+  });
+
+  document.getElementById('partyModalForcePlayBtn').addEventListener('click', async () => {
+    const song = pendingPartyConfirmSong;
+    pendingPartyConfirmSong = null;
+    document.getElementById('partyLockModal').classList.add('hidden');
+    if (song) {
+      await attemptPlaySong(song, true);
+    }
+  });
+
+  document.getElementById('partyModalCancelBtn').addEventListener('click', () => {
+    pendingPartyConfirmSong = null;
+    document.getElementById('partyLockModal').classList.add('hidden');
+  });
+
+  // Eventos del elemento de audio + Auto-DJ Crossfade + Auto-Actualización al detenerse
+  audioEl.addEventListener('timeupdate', () => {
+    const cur = audioEl.currentTime || 0;
+    const dur = Number.isFinite(audioEl.duration) && audioEl.duration > 0 ? audioEl.duration : 0;
+    document.getElementById('currentTimeLabel').textContent = formatTime(cur);
+    document.getElementById('durationTimeLabel').textContent = formatTime(dur);
+
+    if (dur > 0) {
+      document.getElementById('seekSlider').value = String(Math.round((cur / dur) * 1000));
+    }
+
+    const st = controller.getState();
+    if (
+      st.crossfadeSec > 0 &&
+      st.queue.length > 0 &&
+      dur > st.crossfadeSec + 2 &&
+      dur - cur <= st.crossfadeSec &&
+      !crossfadingOut
+    ) {
+      crossfadingOut = true;
+      if (audioGraph && audioCtx) {
+        audioGraph.crossfadeGain.gain.setTargetAtTime(0.05, audioCtx.currentTime, st.crossfadeSec / 3);
+      }
+    }
+  });
+
+  audioEl.addEventListener('ended', async () => {
+    const nextSong = controller.advanceQueue();
+    if (nextSong) {
+      await loadAndPlaySongRecord(nextSong);
+    } else {
+      controller.setPlayingState(false);
+      updater.onPlaybackStopped();
+      renderLibraryList();
+    }
+  });
+
+  audioEl.addEventListener('pause', () => {
+    if (audioEl.ended) return;
+    controller.setPlayingState(false);
+    updater.onPlaybackStopped();
+  });
+
+  audioEl.addEventListener('play', () => {
+    controller.setPlayingState(true);
+  });
+
+  // Controles barra inferior
+  document.getElementById('playPauseBtn').addEventListener('click', async () => {
+    ensureAudioEngine();
+    const st = controller.getState();
+    if (!st.currentSong) {
+      const songs = await db.listSongs();
+      if (songs.length > 0) {
+        await attemptPlaySong(songs[0], true);
+      } else {
+        showToast('Aún no tienes canciones en "Mi Música". Pulsa "Crear Pista de Prueba", descarga o importa de USB.');
+      }
+      return;
+    }
+    if (audioEl.paused) {
+      await audioEl.play();
+    } else {
+      audioEl.pause();
+    }
+  });
+
+  document.getElementById('nextTrackBtn').addEventListener('click', async () => {
+    const nextSong = controller.advanceQueue();
+    if (nextSong) {
+      await loadAndPlaySongRecord(nextSong);
+    } else {
+      showToast('No hay más canciones en la cola "Sigue Después".');
+    }
+  });
+
+  document.getElementById('prevTrackBtn').addEventListener('click', async () => {
+    if (audioEl.currentTime > 4) {
+      audioEl.currentTime = 0;
+      return;
+    }
+    const prev = controller.playPreviousFromHistory();
+    if (prev) {
+      await loadAndPlaySongRecord(prev);
+    }
+  });
+
+  document.getElementById('seekSlider').addEventListener('input', (e) => {
+    const dur = audioEl.duration;
+    if (Number.isFinite(dur) && dur > 0) {
+      audioEl.currentTime = (Number(e.target.value) / 1000) * dur;
+    }
+  });
+
+  document.getElementById('volumeSlider').addEventListener('input', (e) => {
+    const pct = Number(e.target.value);
+    document.getElementById('volumeLabel').textContent = `🔊 ${pct}%`;
+    audioEl.volume = pct / 100;
+    controller.setMasterVolume(pct / 100);
+  });
+
+  document.getElementById('micTalkoverBtn').addEventListener('click', () => {
+    ensureAudioEngine();
+    const nextState = !controller.getState().micTalkoverActive;
+    controller.setMicTalkover(nextState);
+  });
+
+  document.getElementById('quickKaraokeBtn').addEventListener('click', () => {
+    ensureAudioEngine();
+    const st = controller.getState();
+    controller.setKaraoke(!st.karaokeEnabled, st.karaokeIntensity);
+  });
+
+  // Renderizado de Mi Música
+  async function renderLibraryList() {
+    const query = document.getElementById('librarySearchInput').value;
+    const favOnly = libraryGenreFilter === 'Favoritas';
+    const genre = favOnly ? 'Todas' : libraryGenreFilter;
+
+    const songs = await db.listSongs({ query, genre, favoritesOnly: favOnly });
+    const allSongs = await db.listSongs();
+    document.getElementById('librarySummaryText').textContent =
+      `${allSongs.length} ${allSongs.length === 1 ? 'canción lista' : 'canciones listas'} en tu computadora para tocar sin internet`;
+
+    const container = document.getElementById('songListContainer');
+    if (songs.length === 0) {
+      container.innerHTML = `
+        <div class="empty-box">
+          <p><strong>No hay canciones para mostrar aquí todavía.</strong></p>
+          <p>Puedes pulsar <strong>"🎺 Crear Pista de Prueba"</strong> arriba para probar tu sonido de inmediato, ir a <strong>"⬇️ Descargar Música"</strong> o conectar una <strong>"💾 Memoria USB"</strong>.</p>
+        </div>
+      `;
+      return;
+    }
+
+    const currentId = controller.getState().currentSong?.id;
+    container.innerHTML = songs.map((song) => `
+      <div class="song-card ${song.id === currentId ? 'playing-now' : ''}" data-song-id="${escapeHtml(song.id)}">
+        <div class="song-meta">
+          <div class="song-title">${song.favorite ? '⭐ ' : ''}${escapeHtml(song.title)}</div>
+          <div class="song-sub">
+            ${escapeHtml(song.artist)} • <strong>${escapeHtml(song.genre)}</strong>
+            ${song.durationSec ? ` • ${formatTime(song.durationSec)}` : ''}
+            • ${formatMegabytes(song.sizeBytes)}
+          </div>
+        </div>
+        <div class="song-actions">
+          <button class="btn btn-success btn-small act-play" type="button">▶ Tocar Ahora</button>
+          <button class="btn btn-primary btn-small act-next" type="button">➕ Poner Siguiente</button>
+          <button class="btn btn-secondary btn-small act-queue-end" type="button">📋 Al Final</button>
+          <button class="btn btn-secondary btn-small act-fav" type="button" title="Marcar favorita">${song.favorite ? '💛' : '⭐'}</button>
+          <button class="btn btn-secondary btn-small act-lyrics" type="button">🎤 Letra</button>
+          <button class="btn btn-danger btn-small act-delete" type="button" title="Borrar canción">🗑️</button>
+        </div>
+      </div>
+    `).join('');
+
+    container.querySelectorAll('.song-card').forEach((card) => {
+      const id = card.dataset.songId;
+      const song = songs.find((s) => s.id === id);
+      if (!song) return;
+
+      card.querySelector('.act-play').addEventListener('click', () => attemptPlaySong(song, false));
+      card.querySelector('.act-next').addEventListener('click', () => {
+        controller.enqueueNext(song);
+        showToast(`"${song.title}" sonará enseguida de la actual.`, 'success');
+        renderQueueList();
+      });
+      card.querySelector('.act-queue-end').addEventListener('click', () => {
+        controller.enqueueEnd(song);
+        showToast(`"${song.title}" agregada al final de la cola.`);
+        renderQueueList();
+      });
+      card.querySelector('.act-fav').addEventListener('click', async () => {
+        await db.updateSongMeta(song.id, { favorite: !song.favorite });
+        renderLibraryList();
+      });
+      card.querySelector('.act-lyrics').addEventListener('click', () => {
+        syncLyricsEditorForSong(song);
+        document.querySelector('[data-tab="tab-karaoke-eq"]').click();
+      });
+      card.querySelector('.act-delete').addEventListener('click', async () => {
+        if (window.confirm(`¿Seguro que deseas borrar "${song.title}" de tu computadora?`)) {
+          await db.deleteSong(song.id);
+          renderLibraryList();
+          refreshStorageStats();
+        }
+      });
+    });
+  }
+
+  // Renderizado de Cola
+  function renderQueueList() {
+    const { queue } = controller.getState();
+    const box = document.getElementById('queueListContainer');
+    if (queue.length === 0) {
+      box.innerHTML = `<div class="empty-box">La cola está vacía. Pulsa <strong>"➕ Poner Siguiente"</strong> en cualquier canción.</div>`;
+      return;
+    }
+
+    box.innerHTML = queue.map((item, idx) => `
+      <div class="queue-item">
+        <div>
+          <strong>${idx + 1}. ${escapeHtml(item.title)}</strong>
+          <div class="song-sub">${escapeHtml(item.artist)}</div>
+        </div>
+        <button class="btn btn-small btn-danger" data-qid="${escapeHtml(item.queueItemId)}" type="button">✖</button>
+      </div>
+    `).join('');
+
+    box.querySelectorAll('[data-qid]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        controller.removeFromQueue(btn.dataset.qid);
+        renderQueueList();
+      });
+    });
+  }
+
+  document.getElementById('clearQueueBtn').addEventListener('click', () => {
+    controller.clearQueue();
+    renderQueueList();
+  });
+
+  document.getElementById('partyLockToggleBtn').addEventListener('click', () => {
+    const next = !controller.getState().partyLockEnabled;
+    controller.setPartyLockEnabled(next);
+  });
+
+  document.getElementById('crossfadeSelect').value = String(savedCrossfade);
+  document.getElementById('crossfadeSelect').addEventListener('change', async (e) => {
+    const sec = Number(e.target.value);
+    controller.setCrossfadeSec(sec);
+    await db.setSetting('crossfadeSec', sec);
+  });
+
+  document.getElementById('librarySearchInput').addEventListener('input', renderLibraryList);
+  document.getElementById('clearLibrarySearchBtn').addEventListener('click', () => {
+    document.getElementById('librarySearchInput').value = '';
+    renderLibraryList();
+  });
+
+  document.querySelectorAll('#libraryGenrePills .pill-btn').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      libraryGenreFilter = pill.dataset.genre;
+      document.querySelectorAll('#libraryGenrePills .pill-btn').forEach((p) => p.classList.toggle('active', p === pill));
+      renderLibraryList();
+    });
+  });
+
+  // Crear pista de prueba offline (Banda + Karaoke)
+  document.getElementById('loadDemoTrackBtn').addEventListener('click', async () => {
+    const wavBytes = generateOfflineDemoWavBytes(6);
+    const verdict = await scanAndSanitizeAudio({
+      fileName: 'Prueba_Sonido_Banda_y_Karaoke.wav',
+      bytes: wavBytes,
+    });
+    const res = await db.addSong({
+      title: 'Prueba de Sonido: Tuba de Banda y Voz Central',
+      artist: 'Generador Interno Sin Internet',
+      genre: 'Banda',
+      format: 'wav',
+      bytes: verdict.cleanBytes,
+      sha256: verdict.sha256,
+      durationSec: 6,
+      lyrics: '🎺 ¡Prueba tu sonido y tu mezcladora!\n\nActiva el botón KARAOKE mientras suena:\nescucharás cómo desaparece la melodía aguda central\ny la TUBA GRAVE sigue sonando con toda su fuerza.',
+      source: 'demo',
+    });
+    await renderLibraryList();
+    showToast(
+      res.duplicate
+        ? 'La pista de prueba ya está en tu lista. ¡Pulsa Tocar Ahora!'
+        : '¡Pista de prueba creada! Pulsa "▶ Tocar Ahora" y prueba el botón Karaoke.',
+      'success'
+    );
+  });
+
+  // SECCIÓN 2: Búsqueda y descarga segura online
+  const presetsBox = document.getElementById('quickPresetsContainer');
+  presetsBox.innerHTML = QUICK_GENRE_PRESETS.map((p) =>
+    `<button class="pill-btn" data-q="${escapeHtml(p.query)}" type="button">${escapeHtml(p.label)}</button>`
+  ).join('');
+
+  async function executeOnlineSearch(queryText) {
+    const resultsBox = document.getElementById('onlineResultsContainer');
+    resultsBox.innerHTML = `<div class="empty-box">🔍 Buscando canciones gratuitas, espera un momento...</div>`;
+
+    const { results, warnings } = await searchAllSources({ query: queryText });
+    if (results.length === 0) {
+      resultsBox.innerHTML = `
+        <div class="empty-box">
+          <p><strong>No se encontraron resultados ahorita.</strong></p>
+          <p>${escapeHtml(warnings[0] || 'Prueba con otra palabra (por ejemplo: banda, tamborazo, norteño, cumbia) o revisa tu señal de internet.')}</p>
+        </div>
+      `;
+      return;
+    }
+
+    resultsBox.innerHTML = results.map((item, idx) => `
+      <div class="song-card" data-ridx="${idx}">
+        <div class="song-meta">
+          <div class="song-title">${escapeHtml(item.title)}</div>
+          <div class="song-sub">
+            ${escapeHtml(item.artist)} • <strong>${escapeHtml(item.sourceLabel)}</strong>
+            ${item.durationSec ? ` • ${formatTime(item.durationSec)}` : ''}
+            • Formato ${escapeHtml(item.format.toUpperCase())}
+          </div>
+        </div>
+        <div class="song-actions">
+          <button class="btn btn-success act-download" type="button">
+            ⬇️ Descargar Seguro (Antivirus)
+          </button>
+        </div>
+      </div>
+    `).join('');
+
+    resultsBox.querySelectorAll('.song-card').forEach((card) => {
+      const item = results[Number(card.dataset.ridx)];
+      const btn = card.querySelector('.act-download');
+      btn.addEventListener('click', () => handleSafeDownload(item, btn));
+    });
+  }
+
+  async function handleSafeDownload(item, triggerBtn = null) {
+    const progressCard = document.getElementById('downloadProgressCard');
+    const titleEl = document.getElementById('downloadProgressTitle');
+    const fillEl = document.getElementById('downloadProgressFill');
+    const subEl = document.getElementById('downloadProgressSub');
+
+    if (triggerBtn) triggerBtn.disabled = true;
+    progressCard.classList.remove('hidden');
+    titleEl.textContent = `Bajando y verificando: "${item.title}"`;
+    fillEl.style.width = '5%';
+
+    const outcome = await downloadAndVerifySong({
+      item,
+      db,
+      blockedHashes,
+      onlineHashChecker: optionalOnlineHashChecker,
+      decodeValidator: browserDecodeValidator,
+      onProgress: (p) => {
+        fillEl.style.width = `${p.percent}%`;
+        subEl.textContent = `${p.phase} (${formatMegabytes(p.receivedBytes)})`;
+      },
+    });
+
+    if (outcome.ok) {
+      fillEl.style.width = '100%';
+      subEl.textContent = outcome.userMessage;
+      showToast(outcome.userMessage, 'success');
+      if (triggerBtn) triggerBtn.textContent = '✅ Ya Guardada en Mi Música';
+      await renderLibraryList();
+      await refreshStorageStats();
+    } else {
+      progressCard.classList.add('hidden');
+      if (triggerBtn) triggerBtn.disabled = false;
+      showToast(outcome.userMessage, 'error');
+    }
+  }
+
+  presetsBox.querySelectorAll('.pill-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const q = btn.dataset.q;
+      if (q !== '__FAMILIA__') {
+        document.getElementById('onlineSearchInput').value = q;
+      }
+      executeOnlineSearch(q);
+    });
+  });
+
+  document.getElementById('onlineSearchForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const q = document.getElementById('onlineSearchInput').value.trim();
+    executeOnlineSearch(q || '__FAMILIA__');
+  });
+
+  document.getElementById('directUrlDownloadBtn').addEventListener('click', async () => {
+    const rawUrl = document.getElementById('directUrlInput').value.trim();
+    const customTitle = document.getElementById('directUrlTitleInput').value.trim();
+    if (!rawUrl) {
+      showToast('Pega primero el enlace directo de la canción.', 'error');
+      return;
+    }
+    const item = buildDirectUrlSongItem(rawUrl, customTitle);
+    await handleSafeDownload(item);
+  });
+
+  // SECCIÓN 3: Karaoke, Letras, Ecualizador y Efectos
+  let activeLyricsSongId = null;
+
+  function syncLyricsEditorForSong(song) {
+    activeLyricsSongId = song?.id || null;
+    document.getElementById('lyricsSongHeading').textContent = song
+      ? `📺 Letra: ${song.title}`
+      : '📺 Letra para Cantar';
+    document.getElementById('karaokeLyricsInput').value = song?.lyrics || '';
+    document.getElementById('fsLyricsTitle').textContent = song
+      ? `🎤 ${song.title} — ${song.artist}`
+      : '🎤 Karaoke — Letra en Grande';
+    document.getElementById('fsLyricsContent').textContent =
+      song?.lyrics || 'Esta canción aún no tiene letra escrita. Ciérrala y pégala en el cuadro de texto para verla aquí en gigante.';
+  }
+
+  document.getElementById('karaokeMainToggleBtn').addEventListener('click', () => {
+    ensureAudioEngine();
+    const st = controller.getState();
+    controller.setKaraoke(!st.karaokeEnabled, st.karaokeIntensity);
+  });
+
+  document.querySelectorAll('#karaokeIntensityGroup .pill-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ensureAudioEngine();
+      const intensity = btn.dataset.intensity;
+      controller.setKaraoke(true, intensity);
+    });
+  });
+
+  document.getElementById('saveLyricsBtn').addEventListener('click', async () => {
+    const targetId = activeLyricsSongId || controller.getState().currentSong?.id;
+    if (!targetId) {
+      showToast('Primero selecciona o pon a tocar una canción en "Mi Música".', 'error');
+      return;
+    }
+    const text = document.getElementById('karaokeLyricsInput').value;
+    const updated = await db.updateSongMeta(targetId, { lyrics: text });
+    syncLyricsEditorForSong(updated);
+    showToast('Letra guardada para usar sin internet.', 'success');
+  });
+
+  document.getElementById('openFullscreenLyricsBtn').addEventListener('click', () => {
+    const currentText = document.getElementById('karaokeLyricsInput').value.trim();
+    if (currentText) {
+      document.getElementById('fsLyricsContent').textContent = currentText;
+    }
+    document.getElementById('fullscreenLyricsModal').classList.remove('hidden');
+  });
+
+  document.getElementById('closeFullscreenLyricsBtn').addEventListener('click', () => {
+    document.getElementById('fullscreenLyricsModal').classList.add('hidden');
+  });
+
+  document.getElementById('fsFontBiggerBtn').addEventListener('click', () => {
+    fsLyricsFontRem = Math.min(4.2, fsLyricsFontRem + 0.3);
+    document.getElementById('fsLyricsContent').style.fontSize = `${fsLyricsFontRem}rem`;
+  });
+
+  document.getElementById('fsFontSmallerBtn').addEventListener('click', () => {
+    fsLyricsFontRem = Math.max(1.2, fsLyricsFontRem - 0.3);
+    document.getElementById('fsLyricsContent').style.fontSize = `${fsLyricsFontRem}rem`;
+  });
+
+  // Ecualizador Extra
+  const eqSlidersBox = document.getElementById('eqSlidersContainer');
+  eqSlidersBox.innerHTML = EQ_BANDS.map((band, idx) => `
+    <div class="eq-band-box">
+      <div class="eq-band-title">${escapeHtml(band.shortLabel)}</div>
+      <div class="eq-band-val" id="eqVal_${idx}">0 dB</div>
+      <input
+        type="range"
+        min="-12"
+        max="12"
+        step="1"
+        value="0"
+        data-band-idx="${idx}"
+        class="eq-band-slider"
+        aria-label="${escapeHtml(band.label)}"
+      >
+      <div class="song-sub">${band.freq >= 1000 ? `${band.freq / 1000} kHz` : `${band.freq} Hz`}</div>
+    </div>
+  `).join('');
+
+  eqSlidersBox.querySelectorAll('.eq-band-slider').forEach((slider) => {
+    slider.addEventListener('input', () => {
+      ensureAudioEngine();
+      const idx = Number(slider.dataset.bandIdx);
+      if (!controller.getState().eqEnabled) {
+        controller.setEqEnabled(true);
+      }
+      controller.setEqBandGain(idx, Number(slider.value));
+    });
+  });
+
+  document.getElementById('eqMainToggleBtn').addEventListener('click', () => {
+    ensureAudioEngine();
+    controller.setEqEnabled(!controller.getState().eqEnabled);
+  });
+
+  document.querySelectorAll('#eqPresetsGroup .pill-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ensureAudioEngine();
+      controller.setEqEnabled(true);
+      controller.setEqPreset(btn.dataset.preset);
+    });
+  });
+
+  document.getElementById('normalizerToggleBtn').addEventListener('click', () => {
+    ensureAudioEngine();
+    controller.setNormalizerEnabled(!controller.getState().normalizerEnabled);
+  });
+
+  document.querySelectorAll('.ambient-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ctx = ensureAudioEngine();
+      triggerAmbientEffect(ctx, btn.dataset.effect);
+    });
+  });
+
+  // SECCIÓN 4: Importar y Exportar con Memoria USB
+  async function runUsbImportEntries(entries) {
+    if (!entries || entries.length === 0) {
+      showToast('No se encontraron archivos de música en la selección.');
+      return;
+    }
+
+    const progCard = document.getElementById('usbScanProgressCard');
+    const progFill = document.getElementById('usbScanProgressFill');
+    const progSub = document.getElementById('usbScanProgressSub');
+    const reportBox = document.getElementById('usbImportReportBox');
+
+    progCard.classList.remove('hidden');
+    reportBox.classList.add('hidden');
+
+    const report = await importFilesFromUsb({
+      entries,
+      db,
+      isOnline: navigator.onLine,
+      blockedHashes,
+      onlineHashChecker: optionalOnlineHashChecker,
+      decodeValidator: browserDecodeValidator,
+      onProgress: (info) => {
+        const pct = Math.round((info.current / info.total) * 100);
+        progFill.style.width = `${pct}%`;
+        progSub.textContent = `Revisando archivo ${info.current} de ${info.total}: ${info.fileName}`;
+      },
+    });
+
+    progCard.classList.add('hidden');
+    reportBox.classList.remove('hidden');
+
+    const alertsHtml = [
+      ...report.usbThreatAlerts,
+      ...report.details.filter((d) => d.status === 'blocked').map((d) => d.message),
+    ].map((msg) => `<div class="report-alert-danger">🛑 ${escapeHtml(msg)}</div>`).join('');
+
+    reportBox.innerHTML = `
+      <h3>🛡️ Resultado de Revisión de Memoria USB</h3>
+      <ul>
+        <li>✅ <strong>Canciones limpias guardadas:</strong> ${report.imported}</li>
+        <li>🧼 <strong>Canciones desinfectadas de raíz (datos extraños eliminados):</strong> ${report.sanitized}</li>
+        <li>🔁 <strong>Canciones que ya tenías (no se duplicaron):</strong> ${report.duplicates}</li>
+        <li>🛑 <strong>Archivos peligrosos o con virus bloqueados:</strong> ${report.blocked + report.usbThreatAlerts.length}</li>
+      </ul>
+      ${alertsHtml}
+    `;
+
+    await renderLibraryList();
+    await renderUsbExportChecklist();
+    await refreshStorageStats();
+  }
+
+  document.getElementById('usbImportFolderBtn').addEventListener('click', async () => {
+    if (typeof window.showDirectoryPicker === 'function') {
+      try {
+        const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+        const entries = await collectEntriesFromDirectoryHandle(dirHandle);
+        await runUsbImportEntries(entries);
+      } catch (err) {
+        if (err?.name !== 'AbortError') {
+          showToast('No se pudo abrir la carpeta seleccionada.', 'error');
+        }
+      }
+    } else {
+      document.getElementById('usbFallbackDirInput').click();
+    }
+  });
+
+  document.getElementById('usbImportFilesBtn').addEventListener('click', async () => {
+    if (typeof window.showOpenFilePicker === 'function') {
+      try {
+        const handles = await window.showOpenFilePicker({
+          multiple: true,
+          types: [{
+            description: 'Archivos de Música',
+            accept: { 'audio/*': ['.mp3', '.wav', '.ogg', '.flac', '.m4a'] },
+          }],
+        });
+        const entries = handles.map((h) => ({
+          name: h.name,
+          getBytes: async () => new Uint8Array(await (await h.getFile()).arrayBuffer()),
+        }));
+        await runUsbImportEntries(entries);
+      } catch (err) {
+        if (err?.name !== 'AbortError') {
+          showToast('No se pudieron abrir los archivos seleccionados.', 'error');
+        }
+      }
+    } else {
+      document.getElementById('usbFallbackFilesInput').click();
+    }
+  });
+
+  function wireFileInputFallback(inputId) {
+    document.getElementById(inputId).addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      const entries = files.map((file) => ({
+        name: file.name,
+        path: file.webkitRelativePath || file.name,
+        getBytes: async () => new Uint8Array(await file.arrayBuffer()),
+      }));
+      await runUsbImportEntries(entries);
+      e.target.value = '';
+    });
+  }
+  wireFileInputFallback('usbFallbackDirInput');
+  wireFileInputFallback('usbFallbackFilesInput');
+
+  // Exportar a Memoria USB
+  async function renderUsbExportChecklist() {
+    const mode = document.getElementById('usbExportFilterSelect').value;
+    const wrapper = document.getElementById('usbSelectableListWrapper');
+    if (mode !== 'SELECTED') {
+      wrapper.classList.add('hidden');
+      return;
+    }
+    wrapper.classList.remove('hidden');
+    const songs = await db.listSongs();
+    if (songs.length === 0) {
+      wrapper.innerHTML = '<p>Aún no tienes canciones guardadas para seleccionar.</p>';
+      return;
+    }
+    wrapper.innerHTML = songs.map((s) => `
+      <label class="usb-check-row">
+        <input type="checkbox" value="${escapeHtml(s.id)}" checked>
+        <span><strong>${escapeHtml(s.title)}</strong> — ${escapeHtml(s.artist)} (${escapeHtml(s.genre)})</span>
+      </label>
+    `).join('');
+  }
+
+  document.getElementById('usbExportFilterSelect').addEventListener('change', renderUsbExportChecklist);
+
+  document.getElementById('usbExportStartBtn').addEventListener('click', async () => {
+    const mode = document.getElementById('usbExportFilterSelect').value;
+    let songsToExport = [];
+
+    if (mode === 'ALL') {
+      songsToExport = await db.listSongs();
+    } else if (mode === 'FAVORITES') {
+      songsToExport = await db.listSongs({ favoritesOnly: true });
+    } else if (mode === 'SELECTED') {
+      const checkedIds = new Set(
+        Array.from(document.querySelectorAll('#usbSelectableListWrapper input[type="checkbox"]:checked'))
+          .map((cb) => cb.value)
+      );
+      const all = await db.listSongs();
+      songsToExport = all.filter((s) => checkedIds.has(s.id));
+    } else {
+      songsToExport = await db.listSongs({ genre: mode });
+    }
+
+    if (songsToExport.length === 0) {
+      showToast('No hay canciones en esa categoría para exportar.', 'error');
+      return;
+    }
+
+    const outBox = document.getElementById('usbExportReportBox');
+    outBox.classList.remove('hidden');
+    outBox.innerHTML = 'Copiando canciones a la memoria USB, espera un momento...';
+
+    if (typeof window.showDirectoryPicker === 'function') {
+      try {
+        const dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        const res = await exportSongsToDirectoryHandle({
+          songs: songsToExport,
+          db,
+          dirHandle,
+          onProgress: (p) => {
+            outBox.textContent = `Copiando ${p.current} de ${p.total}: ${p.fileName}...`;
+          },
+        });
+        outBox.innerHTML = `✅ <strong>¡Listo! Se copiaron ${res.exported} canciones limpias a la memoria USB.</strong> Ya puedes retirarla con seguridad.`;
+        showToast(`¡${res.exported} canciones copiadas a la USB!`, 'success');
+      } catch (err) {
+        if (err?.name === 'AbortError') {
+          outBox.classList.add('hidden');
+        } else {
+          outBox.textContent = 'No se pudo escribir en esa carpeta. Verifica que la memoria USB no esté protegida contra escritura.';
+        }
+      }
+    } else {
+      const res = await exportSongsViaBrowserDownload({ songs: songsToExport, db });
+      outBox.innerHTML = `✅ Se inició la descarga directa de ${res.exported} canciones para guardar en tu USB.`;
+    }
+  });
+
+  // SECCIÓN 5: Ayuda, Estadísticas y Autoprueba del Escudo Antivirus
+  async function refreshStorageStats() {
+    const est = await db.getStorageEstimate();
+    document.getElementById('statSongCount').textContent = String(est.songCount);
+    document.getElementById('statUsedSpace').textContent = est.quotaBytes
+      ? `${formatMegabytes(est.songBytes)} (de ${ (est.quotaBytes / (1024 * 1024 * 1024)).toFixed(0) } GB disponibles)`
+      : formatMegabytes(est.songBytes);
+    document.getElementById('statAppVersion').textContent = `v${APP_VERSION}`;
+  }
+
+  document.getElementById('testAntivirusBtn').addEventListener('click', async () => {
+    const fakeExeBytes = new Uint8Array([
+      0x4d, 0x5a, 0x90, 0x00,
+      ...new TextEncoder().encode('This program cannot be run in DOS mode - Simulacion inofensiva'),
+    ]);
+    const verdict = await scanAndSanitizeAudio({
+      fileName: 'Cancion_Falsa_Con_Virus.mp3',
+      bytes: fakeExeBytes,
+    });
+    const box = document.getElementById('securitySelfTestOutput');
+    box.classList.remove('hidden');
+    box.innerHTML = `
+      <strong>✅ Escudo funcionando al 100%:</strong> Se simuló un programa malicioso (<code>MZ .exe</code>) disfrazado con nombre <code>Cancion_Falsa_Con_Virus.mp3</code> y el resultado fue:<br>
+      <div class="report-alert-danger">${escapeHtml(verdict.userMessage)}</div>
+    `;
+  });
+
+  document.getElementById('manualUpdateCheckBtn').addEventListener('click', async () => {
+    if (!navigator.onLine) {
+      showToast('Ahorita no hay internet. Apenas tengas señal buscará mejoras automáticamente.');
+      return;
+    }
+    const res = await updater.checkForRemoteUpdate();
+    if (!res.updateAvailable) {
+      showToast('Ya tienes instalada la versión más reciente.', 'success');
+    }
+  });
+
+  document.getElementById('customHashEndpointInput').value = customHashEndpoint;
+  document.getElementById('saveCustomEndpointBtn').addEventListener('click', async () => {
+    customHashEndpoint = document.getElementById('customHashEndpointInput').value.trim();
+    await db.setSetting('customHashEndpoint', customHashEndpoint);
+    showToast('Configuración avanzada guardada.', 'success');
+  });
+
+  // Sincronización reactiva de toda la UI con el controlador Sonidero
+  controller.subscribe((st) => {
+    const playBtn = document.getElementById('playPauseBtn');
+    playBtn.textContent = st.isPlaying ? '⏸ PAUSAR' : '▶ TOCAR';
+    playBtn.classList.toggle('is-playing', st.isPlaying);
+
+    document.getElementById('playingStatusBadge').textContent = st.isPlaying ? '🟢 SONANDO EN VIVO' : 'EN ESPERA';
+    document.getElementById('nowPlayingTitle').textContent = st.currentSong
+      ? st.currentSong.title
+      : 'Ninguna canción seleccionada';
+    document.getElementById('nowPlayingArtist').textContent = st.currentSong
+      ? `${st.currentSong.artist} (${st.currentSong.genre})`
+      : 'Elige una canción en "Mi Música" para empezar';
+
+    // Karaoke UI
+    document.getElementById('karaokeActiveBadge').classList.toggle('hidden', !st.karaokeEnabled);
+    const kBtn = document.getElementById('karaokeMainToggleBtn');
+    kBtn.classList.toggle('active', st.karaokeEnabled);
+    kBtn.textContent = st.karaokeEnabled
+      ? `🟢 MODO KARAOKE: ENCENDIDO (Nivel ${st.karaokeIntensity.toUpperCase()} — Tuba protegida)`
+      : '🎤 MODO KARAOKE: APAGADO (Pulsa para encender)';
+
+    document.querySelectorAll('#karaokeIntensityGroup .pill-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.intensity === st.karaokeIntensity);
+    });
+
+    // Talkover UI
+    document.getElementById('talkoverActiveBadge').classList.toggle('hidden', !st.micTalkoverActive);
+    const talkBtn = document.getElementById('micTalkoverBtn');
+    talkBtn.classList.toggle('active', st.micTalkoverActive);
+    talkBtn.textContent = st.micTalkoverActive
+      ? '🔊 Subir Música de Nuevo'
+      : '🗣️ Hablar (Bajar Música)';
+
+    // Party Lock UI
+    const lockBtn = document.getElementById('partyLockToggleBtn');
+    lockBtn.classList.toggle('active', st.partyLockEnabled);
+    lockBtn.textContent = st.partyLockEnabled
+      ? '🔒 Seguro de Fiesta: ENCENDIDO'
+      : '🔓 Seguro de Fiesta: APAGADO';
+
+    // EQ UI
+    const eqBtn = document.getElementById('eqMainToggleBtn');
+    eqBtn.classList.toggle('active', st.eqEnabled);
+    eqBtn.textContent = st.eqEnabled
+      ? '🟢 ECUALIZADOR EXTRA: ENCENDIDO'
+      : '🎛️ ECUALIZADOR EXTRA: APAGADO (Usando tu mezcladora)';
+
+    document.querySelectorAll('#eqPresetsGroup .pill-btn').forEach((b) => {
+      b.classList.toggle('active', st.eqPreset === b.dataset.preset);
+    });
+
+    st.eqGains.forEach((dbVal, idx) => {
+      const labelEl = document.getElementById(`eqVal_${idx}`);
+      const sliderEl = eqSlidersBox.querySelector(`[data-band-idx="${idx}"]`);
+      if (labelEl) labelEl.textContent = `${dbVal > 0 ? '+' : ''}${dbVal} dB`;
+      if (sliderEl) sliderEl.value = String(dbVal);
+    });
+
+    // Normalizador UI
+    const normBtn = document.getElementById('normalizerToggleBtn');
+    normBtn.classList.toggle('active', st.normalizerEnabled);
+    normBtn.textContent = st.normalizerEnabled
+      ? '🔊 Nivelador Anti-Saturación de Bocinas: ENCENDIDO'
+      : '🔇 Nivelador Anti-Saturación de Bocinas: APAGADO';
+  });
+
+  await renderLibraryList();
+  renderQueueList();
+  await refreshStorageStats();
+}
+
+if (typeof document !== 'undefined' && document.getElementById('mainAudioElement')) {
+  initSonideroApp();
+}

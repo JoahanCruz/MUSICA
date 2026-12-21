@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#f59e0b">
+  <meta name="description" content="Consola musical fácil de usar para eventos con sonido y mezcladora. Funciona sin internet y con internet, incluye antivirus de canciones, USB, karaoke para banda y ecualizador.">
+  <title>Música Tío — Consola Sonidero</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./assets/icon-192.svg">
+  <link rel="apple-touch-icon" href="./assets/icon-192.svg">
+  <link rel="stylesheet" href="./styles/main.css">
+</head>
+<body>
+  <!-- CABECERA SUPERIOR -->
+  <header class="top-header">
+    <div class="brand-area">
+      <img src="./assets/icon-192.svg" alt="Icono Música Tío" class="brand-logo">
+      <div>
+        <h1 class="brand-title">Música Tío</h1>
+        <p class="brand-subtitle">Consola Sonidero Fácil y Segura</p>
+      </div>
+    </div>
+
+    <div class="status-area">
+      <div id="connectionBadge" class="status-pill online" role="status" aria-live="polite">
+        <span class="status-dot"></span>
+        <span id="connectionText">CON INTERNET — Listo para bajar música</span>
+      </div>
+
+      <button id="installAppBtn" class="btn btn-accent hidden" type="button">
+        📲 Instalar en Windows
+      </button>
+    </div>
+  </header>
+
+  <!-- AVISO DE ACTUALIZACIÓN AUTOMÁTICA PENDIENTE (NO CORTA EVENTOS) -->
+  <div id="updateBanner" class="update-banner hidden" role="region" aria-label="Aviso de actualización">
+    <span id="updateBannerText">✨ Mejora nueva descargada. Se activará sola cuando pauses la música para no cortar el evento.</span>
+    <button id="applyUpdateNowBtn" class="btn btn-small btn-accent" type="button">Actualizar Ahora</button>
+  </div>
+
+  <!-- MENSAJE DE AVISO GENERAL (TOAST GRANDE) -->
+  <div id="globalToast" class="global-toast hidden" role="alert" aria-live="assertive"></div>
+
+  <!-- NAVEGACIÓN PRINCIPAL DE BOTONES GIGANTES -->
+  <nav class="main-tabs" aria-label="Secciones principales">
+    <button class="tab-btn active" data-tab="tab-library" type="button">
+      <span class="tab-icon">🎵</span>
+      <span>Mi Música</span>
+    </button>
+    <button class="tab-btn" data-tab="tab-download" type="button">
+      <span class="tab-icon">⬇️</span>
+      <span>Descargar Música</span>
+    </button>
+    <button class="tab-btn" data-tab="tab-karaoke-eq" type="button">
+      <span class="tab-icon">🎤</span>
+      <span>Karaoke y Ecualizador</span>
+    </button>
+    <button class="tab-btn" data-tab="tab-usb" type="button">
+      <span class="tab-icon">💾</span>
+      <span>Memoria USB</span>
+    </button>
+    <button class="tab-btn" data-tab="tab-help" type="button">
+      <span class="tab-icon">⚙️</span>
+      <span>Ayuda y Estado</span>
+    </button>
+  </nav>
+
+  <!-- CONTENIDO PRINCIPAL -->
+  <main class="main-content">
+    <!-- SECCIÓN 1: MI MÚSICA (100% OFFLINE) -->
+    <section id="tab-library" class="tab-panel active" aria-label="Mi Música Guardada">
+      <div class="library-layout">
+        <div class="library-main card">
+          <div class="section-header-row">
+            <div>
+              <h2>🎵 Mi Música Guardada (Funciona Sin Internet)</h2>
+              <p class="helper-text" id="librarySummaryText">0 canciones listas en tu computadora</p>
+            </div>
+            <button id="loadDemoTrackBtn" class="btn btn-secondary" type="button">
+              🎺 Crear Pista de Prueba (Banda + Karaoke)
+            </button>
+          </div>
+
+          <div class="search-bar-row">
+            <input
+              id="librarySearchInput"
+              type="search"
+              class="big-input"
+              placeholder="🔍 Escribe aquí la canción o banda que buscas..."
+              aria-label="Buscar en mi música guardada"
+            >
+            <button id="clearLibrarySearchBtn" class="btn btn-secondary" type="button">Limpiar</button>
+          </div>
+
+          <div class="genre-pills" id="libraryGenrePills" role="group" aria-label="Filtrar por estilo">
+            <button class="pill-btn active" data-genre="Todas" type="button">Todas</button>
+            <button class="pill-btn" data-genre="Banda" type="button">🎺 Banda</button>
+            <button class="pill-btn" data-genre="Norteño" type="button">🪗 Norteño</button>
+            <button class="pill-btn" data-genre="Cumbia" type="button">💃 Cumbia</button>
+            <button class="pill-btn" data-genre="Corridos" type="button">🤠 Corridos</button>
+            <button class="pill-btn" data-genre="Favoritas" type="button">⭐ Favoritas</button>
+            <button class="pill-btn" data-genre="Otros" type="button">Otros</button>
+          </div>
+
+          <div id="songListContainer" class="song-list"></div>
+        </div>
+
+        <!-- PANEL DE COLA "SIGUE DESPUÉS" -->
+        <aside class="queue-sidebar card" aria-label="Cola de siguientes canciones">
+          <div class="queue-header">
+            <h3>📋 Sigue Después (Cola)</h3>
+            <button id="clearQueueBtn" class="btn btn-small btn-secondary" type="button">Vaciar Cola</button>
+          </div>
+          <p class="helper-text">Agrega los pedidos de la gente aquí para que suenen solos uno tras otro sin silencios.</p>
+
+          <div class="party-controls-box">
+            <button id="partyLockToggleBtn" class="btn btn-toggle active" type="button">
+              🔒 Seguro de Fiesta: ENCENDIDO
+            </button>
+            <label class="field-label" for="crossfadeSelect">Mezcla suave entre canciones:</label>
+            <select id="crossfadeSelect" class="big-select">
+              <option value="0">Sin mezcla (pasa directo)</option>
+              <option value="3" selected>Suave (3 segundos)</option>
+              <option value="6">Larga tipo DJ (6 segundos)</option>
+            </select>
+          </div>
+
+          <div id="queueListContainer" class="queue-list"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- SECCIÓN 2: DESCARGAR MÚSICA (ONLINE CON ANTIVIRUS) -->
+    <section id="tab-download" class="tab-panel" aria-label="Descargar Música Gratuita">
+      <div class="card">
+        <h2>⬇️ Buscar y Descargar Música Gratuita</h2>
+        <p id="downloadConnectionHint" class="helper-text">
+          Busca aquí mismo sin abrir otras páginas ni anuncios. Cada canción se revisa contra virus antes de guardarse.
+        </p>
+
+        <div class="quick-presets-block">
+          <span class="field-label">Búsqueda rápida con 1 clic:</span>
+          <div id="quickPresetsContainer" class="genre-pills"></div>
+        </div>
+
+        <form id="onlineSearchForm" class="search-bar-row">
+          <input
+            id="onlineSearchInput"
+            type="search"
+            class="big-input"
+            placeholder="🎺 Ejemplo: Banda Sinaloense, Tamborazo, El Sinaloense, Cumbia..."
+            aria-label="Buscar canciones para descargar"
+          >
+          <button id="onlineSearchSubmitBtn" class="btn btn-primary" type="submit">
+            🔍 Buscar Canciones
+          </button>
+        </form>
+
+        <details class="direct-link-box">
+          <summary>🔗 ¿Tienes un enlace directo de canción (.mp3 / .wav)? Pulsa aquí para bajarlo con revisión antivirus</summary>
+          <div class="direct-link-grid">
+            <input id="directUrlTitleInput" type="text" class="big-input" placeholder="Nombre de la canción (opcional)">
+            <input id="directUrlInput" type="url" class="big-input" placeholder="https://ejemplo.com/cancion.mp3">
+            <button id="directUrlDownloadBtn" class="btn btn-success" type="button">
+              🛡️ Revisar Virus y Guardar
+            </button>
+          </div>
+        </details>
+
+        <div id="downloadProgressCard" class="scan-progress-card hidden" role="status">
+          <div class="progress-title" id="downloadProgressTitle">Descargando canción...</div>
+          <div class="progress-bar-track">
+            <div id="downloadProgressFill" class="progress-bar-fill" style="width: 0%"></div>
+          </div>
+          <div class="progress-sub" id="downloadProgressSub">Iniciando conexión...</div>
+        </div>
+
+        <div id="onlineResultsContainer" class="song-list">
+          <div class="empty-box">
+            Pulsa uno de los botones rápidos de arriba (como <strong>⭐ Enviadas por la Familia</strong> o <strong>🎺 Banda Sinaloense</strong>) o escribe lo que quieres buscar.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN 3: KARAOKE Y ECUALIZADOR -->
+    <section id="tab-karaoke-eq" class="tab-panel" aria-label="Modo Karaoke y Ecualizador">
+      <div class="two-col-grid">
+        <!-- TARJETA KARAOKE -->
+        <div class="card">
+          <h2>🎤 Modo Karaoke (Especial para Banda)</h2>
+          <p class="helper-text">
+            Reduce la voz principal de las canciones en tiempo real sin internet, <strong>protegiendo los sonidos graves para que la Tuba y la Tambora sigan sonando fuerte</strong>.
+          </p>
+
+          <button id="karaokeMainToggleBtn" class="btn btn-giant-toggle" type="button">
+            🎤 MODO KARAOKE: APAGADO (Pulsa para encender)
+          </button>
+
+          <div class="control-group">
+            <span class="field-label">¿Cuánta voz quieres quitar?</span>
+            <div class="genre-pills" id="karaokeIntensityGroup">
+              <button class="pill-btn" data-intensity="suave" type="button">Suave (Con guía)</button>
+              <button class="pill-btn active" data-intensity="normal" type="button">Normal (Recomendado)</button>
+              <button class="pill-btn" data-intensity="maximo" type="button">Máximo</button>
+            </div>
+          </div>
+
+          <div class="karaoke-lyrics-box">
+            <div class="section-header-row">
+              <h3 id="lyricsSongHeading">📺 Letra para Cantar</h3>
+              <button id="openFullscreenLyricsBtn" class="btn btn-accent" type="button">
+                🔍 Ver Letra en Pantalla Gigante
+              </button>
+            </div>
+            <textarea
+              id="karaokeLyricsInput"
+              class="lyrics-textarea"
+              rows="6"
+              placeholder="Selecciona o pon a sonar una canción para ver o pegar aquí su letra. Se guarda automáticamente sin internet."
+            ></textarea>
+            <button id="saveLyricsBtn" class="btn btn-secondary" type="button">
+              💾 Guardar Letra en esta Canción
+            </button>
+          </div>
+        </div>
+
+        <!-- TARJETA ECUALIZADOR EXTRA + AMBIENTE -->
+        <div class="card">
+          <h2>🎛️ Ecualizador Extra (Opcional)</h2>
+          <p class="helper-text">
+            Por defecto está <strong>APAGADO</strong> para mandar el sonido limpio a tu propia mezcladora. Enciéndelo solo si deseas darle un toque extra desde la computadora.
+          </p>
+
+          <button id="eqMainToggleBtn" class="btn btn-giant-toggle" type="button">
+            🎛️ ECUALIZADOR EXTRA: APAGADO (Usando tu mezcladora)
+          </button>
+
+          <div class="control-group">
+            <span class="field-label">Ajustes rápidos de 1 clic:</span>
+            <div class="genre-pills" id="eqPresetsGroup">
+              <button class="pill-btn active" data-preset="plano" type="button">Plano</button>
+              <button class="pill-btn" data-preset="banda" type="button">🎺 Banda Potente</button>
+              <button class="pill-btn" data-preset="cumbia" type="button">💃 Cumbia / Baile</button>
+              <button class="pill-btn" data-preset="voz" type="button">🎙️ Realzar Voz</button>
+              <button class="pill-btn" data-preset="suave" type="button">🔉 Anti-Chillido</button>
+            </div>
+          </div>
+
+          <div id="eqSlidersContainer" class="eq-sliders-grid"></div>
+
+          <hr class="divider">
+
+          <div class="control-group">
+            <button id="normalizerToggleBtn" class="btn btn-toggle active" type="button">
+              🔊 Nivelador Anti-Saturación de Bocinas: ENCENDIDO
+            </button>
+          </div>
+
+          <div class="control-group">
+            <span class="field-label">🎉 Sonidos Rápidos de Ambiente (Funcionan sin internet):</span>
+            <div class="ambient-pads-grid">
+              <button class="btn btn-secondary ambient-btn" data-effect="fanfarria" type="button">🎺 Fanfarria</button>
+              <button class="btn btn-secondary ambient-btn" data-effect="sirena" type="button">🚨 Sirena Suave</button>
+              <button class="btn btn-secondary ambient-btn" data-effect="redoble" type="button">🥁 Redoble</button>
+              <button class="btn btn-secondary ambient-btn" data-effect="campana" type="button">🔔 Aviso / Campana</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN 4: MEMORIA USB (IMPORTAR Y EXPORTAR CON ANTIVIRUS) -->
+    <section id="tab-usb" class="tab-panel" aria-label="Importar y Exportar con Memoria USB">
+      <div class="two-col-grid">
+        <!-- IMPORTAR DE USB -->
+        <div class="card">
+          <h2>📥 1. Importar de Memoria USB a mi Computadora</h2>
+          <p class="helper-text">
+            Si alguien te lleva una memoria USB en la fiesta, conéctala y elige un botón. <strong>Antes de copiar cualquier canción, el Escudo Antivirus la revisará</strong> para bloquear virus o limpiar datos extraños.
+          </p>
+
+          <div class="usb-action-stack">
+            <button id="usbImportFolderBtn" class="btn btn-primary btn-xl" type="button">
+              📂 Elegir Memoria USB Completa o Carpeta
+            </button>
+            <button id="usbImportFilesBtn" class="btn btn-secondary btn-xl" type="button">
+              🎵 Elegir Canciones Sueltas de la USB
+            </button>
+            <!-- Respaldos ocultos universales -->
+            <input id="usbFallbackDirInput" type="file" webkitdirectory multiple class="hidden">
+            <input id="usbFallbackFilesInput" type="file" multiple accept=".mp3,.wav,.ogg,.flac,.m4a,audio/*" class="hidden">
+          </div>
+
+          <div id="usbScanProgressCard" class="scan-progress-card hidden" role="status">
+            <div class="progress-title" id="usbScanProgressTitle">Escaneando memoria USB contra virus...</div>
+            <div class="progress-bar-track">
+              <div id="usbScanProgressFill" class="progress-bar-fill" style="width: 0%"></div>
+            </div>
+            <div class="progress-sub" id="usbScanProgressSub">Preparando revisión...</div>
+          </div>
+
+          <div id="usbImportReportBox" class="report-box hidden"></div>
+        </div>
+
+        <!-- EXPORTAR A USB -->
+        <div class="card">
+          <h2>📤 2. Exportar mis Canciones a una Memoria USB</h2>
+          <p class="helper-text">
+            Pasa tus canciones limpias y revisadas a una memoria USB conectada para compartirlas o llevar respaldo.
+          </p>
+
+          <div class="control-group">
+            <label class="field-label" for="usbExportFilterSelect">¿Qué canciones quieres copiar a la memoria USB?</label>
+            <select id="usbExportFilterSelect" class="big-select">
+              <option value="ALL">Todas mis canciones guardadas</option>
+              <option value="SELECTED">Solo las canciones que yo marque abajo</option>
+              <option value="Banda">Solo música de Banda</option>
+              <option value="Norteño">Solo música Norteña</option>
+              <option value="Cumbia">Solo Cumbias</option>
+              <option value="Corridos">Solo Corridos</option>
+              <option value="FAVORITES">Solo mis Favoritas (⭐)</option>
+            </select>
+          </div>
+
+          <div id="usbSelectableListWrapper" class="usb-check-list hidden"></div>
+
+          <button id="usbExportStartBtn" class="btn btn-success btn-xl" type="button">
+            💾 Elegir Memoria USB y Copiar Canciones
+          </button>
+
+          <div id="usbExportReportBox" class="report-box hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECCIÓN 5: AYUDA, ESPACIO Y ESTADO DEL ESCUDO -->
+    <section id="tab-help" class="tab-panel" aria-label="Ayuda, Espacio y Seguridad">
+      <div class="two-col-grid">
+        <div class="card">
+          <h2>🛡️ Estado de Seguridad y Espacio</h2>
+          <div class="stats-grid">
+            <div class="stat-tile">
+              <span class="stat-label">Escudo Antivirus</span>
+              <strong class="stat-value text-green">ACTIVO (Offline + Online)</strong>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-label">Canciones Guardadas</span>
+              <strong id="statSongCount" class="stat-value">0</strong>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-label">Espacio Usado</span>
+              <strong id="statUsedSpace" class="stat-value">0 MB</strong>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-label">Versión de la Aplicación</span>
+              <strong id="statAppVersion" class="stat-value">v1.0.0</strong>
+            </div>
+          </div>
+
+          <div class="button-row-wrap">
+            <button id="testAntivirusBtn" class="btn btn-secondary" type="button">
+              🧪 Hacer Prueba del Escudo Antivirus
+            </button>
+            <button id="manualUpdateCheckBtn" class="btn btn-primary" type="button">
+              🔄 Buscar Mejoras en Internet Ahora
+            </button>
+          </div>
+
+          <div id="securitySelfTestOutput" class="report-box hidden"></div>
+        </div>
+
+        <div class="card">
+          <h2>📖 Guía Fácil en 3 Pasos</h2>
+          <ol class="easy-guide-list">
+            <li>
+              <strong>Instalar como programa en Windows:</strong> Arriba a la derecha pulsa <em>"📲 Instalar en Windows"</em> (o en el menú <strong>⋯</strong> del navegador elige <em>Aplicaciones → Instalar Música Tío</em>). Quedará en tu Escritorio para abrirla sin internet.
+            </li>
+            <li>
+              <strong>Conectar a tu mezcladora:</strong> Conecta el cable de audio de la computadora a un canal de tu mezcladora. El <em>Ecualizador Extra</em> viene apagado para que ajustes graves y agudos desde tu mezcladora como siempre.
+            </li>
+            <li>
+              <strong>Actualizaciones automáticas:</strong> No necesitas reinstalar nada nunca. Cuando tu familiar te suba mejoras y tu computadora tenga señal de internet, la aplicación se actualizará sola.
+            </li>
+          </ol>
+
+          <details class="direct-link-box">
+            <summary>🔧 Configuración Avanzada Opcional (Para el Sobrino)</summary>
+            <p class="helper-text">
+              Opcional: si algún día configuras un verificador externo de hashes SHA-256 con CORS (recibe <code>?sha256=...</code> y responde <code>{"malicious":false}</code>), escribe su dirección aquí.
+            </p>
+            <div class="search-bar-row">
+              <input id="customHashEndpointInput" type="url" class="big-input" placeholder="https://opcional.ejemplo.com/check-hash">
+              <button id="saveCustomEndpointBtn" class="btn btn-secondary" type="button">Guardar</button>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- REPRODUCTOR PERMANENTE INFERIOR -->
+  <footer class="player-bar" aria-label="Controles de reproducción">
+    <audio id="mainAudioElement" crossorigin="anonymous"></audio>
+
+    <div class="player-track-info">
+      <div class="now-playing-badges">
+        <span id="playingStatusBadge" class="mini-badge">LISTO</span>
+        <span id="karaokeActiveBadge" class="mini-badge badge-karaoke hidden">🎤 KARAOKE</span>
+        <span id="talkoverActiveBadge" class="mini-badge badge-talkover hidden">🗣️ MÚSICA BAJA (20%)</span>
+      </div>
+      <div id="nowPlayingTitle" class="now-playing-title">Ninguna canción seleccionada</div>
+      <div id="nowPlayingArtist" class="now-playing-artist">Elige una canción en "Mi Música" para empezar</div>
+    </div>
+
+    <div class="player-center-controls">
+      <div class="transport-buttons">
+        <button id="prevTrackBtn" class="btn btn-transport" type="button" title="Canción anterior">
+          ⏮ Anterior
+        </button>
+        <button id="playPauseBtn" class="btn btn-play-main" type="button">
+          ▶ TOCAR
+        </button>
+        <button id="nextTrackBtn" class="btn btn-transport" type="button" title="Siguiente en la cola">
+          Siguiente ⏭
+        </button>
+      </div>
+
+      <div class="seek-row">
+        <span id="currentTimeLabel" class="time-label">00:00</span>
+        <input id="seekSlider" type="range" min="0" max="1000" value="0" class="seek-slider" aria-label="Posición de la canción">
+        <span id="durationTimeLabel" class="time-label">00:00</span>
+      </div>
+    </div>
+
+    <div class="player-right-controls">
+      <button id="micTalkoverBtn" class="btn btn-talkover" type="button">
+        🗣️ Hablar (Bajar Música)
+      </button>
+      <button id="quickKaraokeBtn" class="btn btn-secondary" type="button">
+        🎤 Karaoke
+      </button>
+      <div class="volume-box">
+        <label for="volumeSlider" id="volumeLabel">🔊 100%</label>
+        <input id="volumeSlider" type="range" min="0" max="100" value="100" class="volume-slider" aria-label="Volumen general">
+      </div>
+    </div>
+  </footer>
+
+  <!-- MODAL DE CONFIRMACIÓN: SEGURO DE FIESTA -->
+  <div id="partyLockModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="partyModalTitle">
+    <div class="modal-card">
+      <h3 id="partyModalTitle">🔒 ¡Seguro de Fiesta Activo!</h3>
+      <p id="partyModalText" class="modal-body-text">
+        En este momento está sonando una canción. ¿Qué deseas hacer?
+      </p>
+      <div class="modal-actions-stack">
+        <button id="partyModalQueueNextBtn" class="btn btn-success btn-xl" type="button">
+          ➕ Ponerla Siguiente (No corta el baile)
+        </button>
+        <button id="partyModalForcePlayBtn" class="btn btn-accent btn-xl" type="button">
+          ⚡ Cambiar la Canción Ahorita Mismo
+        </button>
+        <button id="partyModalCancelBtn" class="btn btn-secondary" type="button">
+          Cancelar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE PANTALLA GIGANTE DE LETRAS KARAOKE -->
+  <div id="fullscreenLyricsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fsLyricsTitle">
+    <div class="modal-card modal-fullscreen">
+      <div class="section-header-row">
+        <h2 id="fsLyricsTitle">🎤 Karaoke — Letra en Grande</h2>
+        <div class="button-row-wrap">
+          <button id="fsFontSmallerBtn" class="btn btn-secondary" type="button">A- Letra</button>
+          <button id="fsFontBiggerBtn" class="btn btn-secondary" type="button">A+ Letra Más Grande</button>
+          <button id="closeFullscreenLyricsBtn" class="btn btn-danger" type="button">✖ Cerrar</button>
+        </div>
+      </div>
+      <div id="fsLyricsContent" class="fs-lyrics-content"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/ui/app.js"></script>
+</body>
+</html>
