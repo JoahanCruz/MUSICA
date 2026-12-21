@@ -42,5 +42,5 @@ Aplicación musical sencilla, segura y lista para eventos con bocinas y mezclado
 
 ## 🔄 Cómo Mandarle Mejoras o Canciones Nuevas Cuando Ya No Estés de Visita
 
-- **Para mandarle mejoras a la app:** Haz el cambio en el código, sube el número en `version.json` (y `CACHE_NAME` en `sw.js`) y haz `git push`. La próxima vez que la laptop de tu familiar se conecte a internet, descargará la mejora sola y se actualizará sin pedirle reinstalar nada (esperando a que no haya música sonando).
+- **Para mandarle mejoras a la app:** Haz el cambio en el código, sube el número de versión en `version.json`, `APP_VERSION` en `src/ui/app.js` y `CACHE_NAME` en `sw.js`, y haz `git push`. La próxima vez que la laptop de tu familiar se conecte a internet, descargará la mejora sola y se actualizará sin pedirle reinstalar nada (esperando a que no haya música sonando).
 - **Para mandarle canciones nuevas a distancia:** Agrega enlaces directos `.mp3` libres en `catalogo-familiar.json` y haz `git push`. Le aparecerán automáticamente dentro del botón **⭐ Enviadas por la Familia** listas para guardar con un clic.

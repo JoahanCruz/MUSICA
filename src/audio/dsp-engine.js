@@ -123,7 +123,6 @@ export function createSonideroController(options = {}) {
       state.partyLockEnabled &&
       state.isPlaying &&
       state.currentSong &&
-      state.currentSong.id !== song.id &&
       currentElapsedSec >= partyLockSec &&
       !force;
 
@@ -167,6 +166,14 @@ export function createSonideroController(options = {}) {
     const idx = state.queue.findIndex((item) => item.queueItemId === queueItemId);
     if (idx >= 0) {
       state.queue.splice(idx, 1);
+      emit();
+    }
+  }
+
+  function removeSongIdFromQueue(songId) {
+    const before = state.queue.length;
+    state.queue = state.queue.filter((item) => item.id !== songId);
+    if (state.queue.length !== before) {
       emit();
     }
   }
@@ -275,6 +282,7 @@ export function createSonideroController(options = {}) {
     enqueueNext,
     enqueueEnd,
     removeFromQueue,
+    removeSongIdFromQueue,
     clearQueue,
     advanceQueue,
     playPreviousFromHistory,
@@ -527,4 +535,15 @@ export function generateOfflineDemoWavBytes(durationSec = 5) {
   }
 
   return new Uint8Array(buffer);
+}
+
+export function resetCrossfadeGainNode(crossfadeGainNode, currentTime = 0) {
+  if (!crossfadeGainNode?.gain) return;
+  crossfadeGainNode.gain.cancelScheduledValues?.(currentTime);
+  crossfadeGainNode.gain.setValueAtTime?.(1.0, currentTime);
+}
+
+export function computeMediaElementVolume(masterVolume, hasWebAudioGraph) {
+  if (hasWebAudioGraph) return 1.0;
+  return Math.max(0, Math.min(1, Number(masterVolume) || 0));
 }

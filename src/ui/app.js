@@ -22,6 +22,8 @@ import {
   createWebAudioGraph,
   triggerAmbientEffect,
   generateOfflineDemoWavBytes,
+  resetCrossfadeGainNode,
+  computeMediaElementVolume,
 } from '../audio/dsp-engine.js';
 import {
   createAutoUpdater,
@@ -85,12 +87,20 @@ async function initSonideroApp() {
   let pendingPartyConfirmSong = null;
   let fsLyricsFontRem = 2.0;
 
+  function resetCrossfadeState() {
+    crossfadingOut = false;
+    if (audioGraph && audioCtx) {
+      resetCrossfadeGainNode(audioGraph.crossfadeGain, audioCtx.currentTime);
+    }
+  }
+
   function ensureAudioEngine() {
     const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!Ctx) return null;
     if (!audioCtx) {
       audioCtx = new Ctx();
       audioGraph = createWebAudioGraph(audioCtx, audioEl, controller);
+      audioEl.volume = computeMediaElementVolume(controller.getState().masterVolume, true);
     }
     if (audioCtx.state === 'suspended') {
       audioCtx.resume();
@@ -150,7 +160,7 @@ async function initSonideroApp() {
     },
   });
 
-  updater.registerBrowserServiceWorker('./sw.js');
+  await updater.registerBrowserServiceWorker('./sw.js');
   if (navigator.onLine) {
     updater.checkForRemoteUpdate();
   }
@@ -214,7 +224,15 @@ async function initSonideroApp() {
   async function loadAndPlaySongRecord(songMeta) {
     const full = await db.getSongWithAudio(songMeta.id);
     if (!full || !full.audioBlob) {
-      showToast('No se encontró el audio guardado de esta canción.', 'error');
+      showToast('No se encontró el audio guardado de esta canción; pasando a la siguiente.', 'error');
+      const nextFallback = controller.advanceQueue();
+      if (nextFallback) {
+        await loadAndPlaySongRecord(nextFallback);
+      } else {
+        controller.setPlayingState(false);
+        renderLibraryList();
+        renderQueueList();
+      }
       return;
     }
 
@@ -224,10 +242,7 @@ async function initSonideroApp() {
     }
     currentObjectUrl = URL.createObjectURL(full.audioBlob);
     audioEl.src = currentObjectUrl;
-    crossfadingOut = false;
-    if (audioGraph && audioCtx) {
-      audioGraph.crossfadeGain.gain.setValueAtTime(1.0, audioCtx.currentTime);
-    }
+    resetCrossfadeState();
 
     try {
       await audioEl.play();
@@ -301,6 +316,9 @@ async function initSonideroApp() {
     }
 
     const st = controller.getState();
+    if (crossfadingOut && dur > 0 && dur - cur > st.crossfadeSec) {
+      resetCrossfadeState();
+    }
     if (
       st.crossfadeSec > 0 &&
       st.queue.length > 0 &&
@@ -368,6 +386,7 @@ async function initSonideroApp() {
   document.getElementById('prevTrackBtn').addEventListener('click', async () => {
     if (audioEl.currentTime > 4) {
       audioEl.currentTime = 0;
+      resetCrossfadeState();
       return;
     }
     const prev = controller.playPreviousFromHistory();
@@ -380,14 +399,15 @@ async function initSonideroApp() {
     const dur = audioEl.duration;
     if (Number.isFinite(dur) && dur > 0) {
       audioEl.currentTime = (Number(e.target.value) / 1000) * dur;
+      resetCrossfadeState();
     }
   });
 
   document.getElementById('volumeSlider').addEventListener('input', (e) => {
     const pct = Number(e.target.value);
     document.getElementById('volumeLabel').textContent = `🔊 ${pct}%`;
-    audioEl.volume = pct / 100;
     controller.setMasterVolume(pct / 100);
+    audioEl.volume = computeMediaElementVolume(pct / 100, Boolean(audioGraph));
   });
 
   document.getElementById('micTalkoverBtn').addEventListener('click', () => {
@@ -473,7 +493,9 @@ async function initSonideroApp() {
       card.querySelector('.act-delete').addEventListener('click', async () => {
         if (window.confirm(`¿Seguro que deseas borrar "${song.title}" de tu computadora?`)) {
           await db.deleteSong(song.id);
+          controller.removeSongIdFromQueue(song.id);
           renderLibraryList();
+          renderQueueList();
           refreshStorageStats();
         }
       });

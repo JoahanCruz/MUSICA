@@ -132,3 +132,69 @@ test('si el internet se cae definitivamente o el servidor devuelve un virus/HTML
   assert.equal(resVirus.status, 'blocked');
   assert.equal((await db.listSongs()).length, 0);
 });
+
+test('rechaza y reintenta descargas truncadas (menos bytes que Content-Length) o congeladas por timeout, y maneja disco lleno en español', async () => {
+  const db = createLibraryDB({ memoryOnly: true });
+  await db.init();
+  const partialMp3 = makeValidMp3(); // ~2502 bytes
+  let truncAttempts = 0;
+
+  const truncatedFetch = async () => {
+    truncAttempts += 1;
+    return new Response(partialMp3, {
+      status: 200,
+      headers: {
+        'Content-Type': 'audio/mpeg',
+        'Content-Length': String(partialMp3.byteLength * 4),
+      },
+    });
+  };
+
+  const resTrunc = await downloadAndVerifySong({
+    item: { title: 'Truncada', artist: 'Banda', downloadUrl: 'https://example.com/trunc.mp3' },
+    db,
+    fetchImpl: truncatedFetch,
+    maxRetries: 2,
+    retryDelayMs: 5,
+  });
+  assert.equal(truncAttempts, 2);
+  assert.equal(resTrunc.ok, false);
+  assert.equal((await db.listSongs()).length, 0);
+
+  // Conexión colgada que nunca responde
+  const hungFetch = (_url, opts = {}) => new Promise((_resolve, reject) => {
+    opts.signal?.addEventListener('abort', () => reject(new Error('Aborted')));
+  });
+
+  const resHung = await downloadAndVerifySong({
+    item: { title: 'Colgada', artist: 'Banda', downloadUrl: 'https://example.com/hung.mp3' },
+    db,
+    fetchImpl: hungFetch,
+    maxRetries: 2,
+    retryDelayMs: 5,
+    attemptTimeoutMs: 40,
+  });
+  assert.equal(resHung.ok, false);
+  assert.match(resHung.userMessage, /internet|conexión/i);
+
+  // Disco lleno al guardar
+  const fullDiskDb = {
+    async addSong() {
+      const err = new Error('QuotaExceededError');
+      err.name = 'QuotaExceededError';
+      throw err;
+    },
+  };
+  const okFetch = async () => new Response(partialMp3, {
+    status: 200,
+    headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': String(partialMp3.byteLength) },
+  });
+  const resFull = await downloadAndVerifySong({
+    item: { title: 'Sin Espacio', artist: 'Banda', downloadUrl: 'https://example.com/full.mp3' },
+    db: fullDiskDb,
+    fetchImpl: okFetch,
+    maxRetries: 1,
+  });
+  assert.equal(resFull.ok, false);
+  assert.match(resFull.userMessage, /espacio|disco/i);
+});

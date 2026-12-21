@@ -80,11 +80,7 @@ export function createAutoUpdater({
         deferred = true;
         emitStatus(`Nueva versión ${remoteVersion} lista: esperando a que termine la música.`);
       } else {
-        const activated = tryActivateWaitingWorker(false);
-        if (!activated && remoteVersion !== currentVersion && !waitingWorker) {
-          deferred = false;
-          applyReloadFn();
-        }
+        tryActivateWaitingWorker(false);
       }
     }
 
@@ -102,9 +98,6 @@ export function createAutoUpdater({
 
     if (waitingWorker) {
       tryActivateWaitingWorker(false);
-    } else if (deferred && remoteVersion !== currentVersion) {
-      deferred = false;
-      applyReloadFn();
     }
   }
 

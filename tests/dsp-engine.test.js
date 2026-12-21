@@ -5,6 +5,8 @@ import {
   processKaraokeStereoBlock,
   createSonideroController,
   generateOfflineDemoWavBytes,
+  resetCrossfadeGainNode,
+  computeMediaElementVolume,
 } from '../src/audio/dsp-engine.js';
 import { detectAudioFormat, scanAndSanitizeAudio } from '../src/security/scanner.js';
 
@@ -80,4 +82,34 @@ test('Seguro de Fiesta evita cortar por accidente una canción que lleva >15s so
   assert.equal(detectAudioFormat(wavDemo), 'wav');
   const scanDemo = await scanAndSanitizeAudio({ fileName: 'Prueba_Banda_Karaoke.wav', bytes: wavDemo });
   assert.equal(scanDemo.status, 'clean');
+});
+
+test('Seguro de Fiesta protege también contra reiniciar por error la misma canción en curso (>15s) y limpia canciones borradas de la cola', () => {
+  const ctrl = createSonideroController({ partyLockSec: 15 });
+  ctrl.requestPlayTrack({ id: '1', title: 'El Sinaloense' }, 0);
+
+  const sameSongAccidental = ctrl.requestPlayTrack({ id: '1', title: 'El Sinaloense' }, 42, false);
+  assert.equal(sameSongAccidental.action, 'confirm_required');
+
+  ctrl.enqueueEnd({ id: '2', title: 'Borrar Esta' });
+  ctrl.enqueueEnd({ id: '3', title: 'Sigue Viva' });
+  ctrl.enqueueNext({ id: '2', title: 'Borrar Esta Copia' });
+  ctrl.removeSongIdFromQueue('2');
+  assert.equal(ctrl.getState().queue.length, 1);
+  assert.equal(ctrl.getState().queue[0].id, '3');
+});
+
+test('resetCrossfadeGainNode cancela rampas previas al 5% y computeMediaElementVolume evita doble atenuación cuadrática', () => {
+  const calls = [];
+  const fakeGainNode = {
+    gain: {
+      cancelScheduledValues: (t) => calls.push(['cancel', t]),
+      setValueAtTime: (v, t) => calls.push(['set', v, t]),
+    },
+  };
+  resetCrossfadeGainNode(fakeGainNode, 12.5);
+  assert.deepEqual(calls, [['cancel', 12.5], ['set', 1.0, 12.5]]);
+
+  assert.equal(computeMediaElementVolume(0.5, true), 1.0);
+  assert.equal(computeMediaElementVolume(0.5, false), 0.5);
 });

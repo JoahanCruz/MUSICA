@@ -245,11 +245,17 @@ export async function searchAllSources({
   return { results, warnings };
 }
 
-async function readResponseBytesWithProgress(response, onProgress) {
+async function readResponseBytesWithProgress(response, onProgress, bumpTimer = null) {
   const totalBytes = Number(response.headers?.get?.('Content-Length')) || 0;
+  const hasContentEncoding = Boolean(response.headers?.get?.('Content-Encoding'));
+
   if (!response.body || typeof response.body.getReader !== 'function') {
     const buf = await response.arrayBuffer();
+    if (bumpTimer) bumpTimer();
     const u8 = new Uint8Array(buf);
+    if (totalBytes > 0 && !hasContentEncoding && u8.byteLength < totalBytes) {
+      throw new Error('INCOMPLETE_STREAM');
+    }
     if (typeof onProgress === 'function') {
       onProgress({ phase: 'Descarga recibida', percent: 100, receivedBytes: u8.byteLength });
     }
@@ -262,6 +268,7 @@ async function readResponseBytesWithProgress(response, onProgress) {
 
   while (true) {
     const { done, value } = await reader.read();
+    if (bumpTimer) bumpTimer();
     if (done) break;
     if (value) {
       chunks.push(value);
@@ -277,6 +284,10 @@ async function readResponseBytesWithProgress(response, onProgress) {
         });
       }
     }
+  }
+
+  if (totalBytes > 0 && !hasContentEncoding && receivedBytes < totalBytes) {
+    throw new Error('INCOMPLETE_STREAM');
   }
 
   const merged = new Uint8Array(receivedBytes);
@@ -297,6 +308,7 @@ export async function downloadAndVerifySong({
   decodeValidator = null,
   maxRetries = 3,
   retryDelayMs = 800,
+  attemptTimeoutMs = 25000,
   onProgress = null,
 }) {
   const url = String(item?.downloadUrl || '').trim();
@@ -312,6 +324,14 @@ export async function downloadAndVerifySong({
   let downloadedBytes = null;
 
   for (let attempt = 1; attempt <= Math.max(1, maxRetries); attempt++) {
+    const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let timerId = null;
+    const bumpTimer = () => {
+      if (!abortCtrl) return;
+      clearTimeout(timerId);
+      timerId = setTimeout(() => abortCtrl.abort(), attemptTimeoutMs);
+    };
+
     try {
       if (typeof onProgress === 'function') {
         onProgress({
@@ -323,13 +343,16 @@ export async function downloadAndVerifySong({
         });
       }
 
-      response = await fetchImpl(url);
+      bumpTimer();
+      response = await fetchImpl(url, abortCtrl ? { signal: abortCtrl.signal } : undefined);
+      bumpTimer();
       if (!response.ok) {
         throw new Error(`HTTP_${response.status}`);
       }
 
       const contentType = String(response.headers?.get?.('Content-Type') || '').toLowerCase();
       if (DANGEROUS_CONTENT_TYPES.some((bad) => contentType.includes(bad))) {
+        clearTimeout(timerId);
         return {
           ok: false,
           status: 'blocked',
@@ -337,9 +360,11 @@ export async function downloadAndVerifySong({
         };
       }
 
-      downloadedBytes = await readResponseBytesWithProgress(response, onProgress);
+      downloadedBytes = await readResponseBytesWithProgress(response, onProgress, bumpTimer);
+      clearTimeout(timerId);
       break;
     } catch {
+      clearTimeout(timerId);
       downloadedBytes = null;
       if (attempt < maxRetries) {
         await sleep(retryDelayMs * attempt);
@@ -383,16 +408,25 @@ export async function downloadAndVerifySong({
     };
   }
 
-  const saveRes = await db.addSong({
-    title: item?.title || 'Canción Descargada',
-    artist: item?.artist || 'Descarga Gratuita',
-    genre: item?.genre || inferGenreFromText(`${item?.title} ${item?.artist}`),
-    format: verdict.format,
-    bytes: verdict.cleanBytes,
-    sha256: verdict.sha256,
-    durationSec: Number(item?.durationSec) || 0,
-    source: 'download',
-  });
+  let saveRes;
+  try {
+    saveRes = await db.addSong({
+      title: item?.title || 'Canción Descargada',
+      artist: item?.artist || 'Descarga Gratuita',
+      genre: item?.genre || inferGenreFromText(`${item?.title} ${item?.artist}`),
+      format: verdict.format,
+      bytes: verdict.cleanBytes,
+      sha256: verdict.sha256,
+      durationSec: Number(item?.durationSec) || 0,
+      source: 'download',
+    });
+  } catch {
+    return {
+      ok: false,
+      status: 'storage_full',
+      userMessage: 'No se pudo guardar la canción porque el disco de tu computadora ya no tiene espacio libre.',
+    };
+  }
 
   if (saveRes.duplicate) {
     return {

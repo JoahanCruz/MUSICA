@@ -327,9 +327,9 @@ body {
 }
 
 .btn-small {
-  min-height: 44px;
+  min-height: 48px;
   padding: 8px 14px;
-  font-size: 0.94rem;
+  font-size: 0.96rem;
 }
 
 .btn-primary {

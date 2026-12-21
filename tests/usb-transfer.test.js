@@ -113,3 +113,24 @@ test('recorre subcarpetas de una memoria USB ignorando System Volume Information
   assert.equal(res.exported, 1);
   assert.equal(writtenFiles.size, 1);
 });
+
+test('maneja error de disco lleno (QuotaExceededError) al importar USB con mensaje claro en español sin romper el proceso', async () => {
+  const cleanMp3 = makeMp3();
+  const fullDiskDb = {
+    async addSong() {
+      const err = new Error('QuotaExceededError');
+      err.name = 'QuotaExceededError';
+      throw err;
+    },
+  };
+
+  const report = await importFilesFromUsb({
+    entries: [{ name: 'Banda - Cancion Grande.mp3', getBytes: async () => cleanMp3 }],
+    db: fullDiskDb,
+    isOnline: false,
+  });
+
+  assert.equal(report.imported, 0);
+  assert.equal(report.details.length, 1);
+  assert.match(report.details[0].message, /espacio|disco/i);
+});

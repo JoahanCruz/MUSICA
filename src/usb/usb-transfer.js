@@ -10,7 +10,7 @@ const IGNORED_USB_DIRS = new Set([
   '__macosx',
 ]);
 
-const AUDIO_EXTENSIONS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac']);
+const AUDIO_EXTENSIONS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a']);
 
 function getFileExtension(name) {
   const base = String(name || '').split(/[\\/]/).pop();
@@ -158,15 +158,25 @@ export async function importFilesFromUsb({
     }
 
     const meta = parseSongTitleAndArtist(name, entry.path || '');
-    const saveRes = await db.addSong({
-      title: meta.title,
-      artist: meta.artist,
-      genre: meta.genre,
-      format: verdict.format,
-      bytes: verdict.cleanBytes,
-      sha256: verdict.sha256,
-      source: 'usb',
-    });
+    let saveRes;
+    try {
+      saveRes = await db.addSong({
+        title: meta.title,
+        artist: meta.artist,
+        genre: meta.genre,
+        format: verdict.format,
+        bytes: verdict.cleanBytes,
+        sha256: verdict.sha256,
+        source: 'usb',
+      });
+    } catch {
+      details.push({
+        fileName: name,
+        status: 'storage_full',
+        message: `No se pudo guardar "${meta.title}" porque el disco duro de la computadora se quedó sin espacio libre.`,
+      });
+      break;
+    }
 
     if (saveRes.duplicate) {
       duplicates += 1;

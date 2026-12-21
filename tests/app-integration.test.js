@@ -24,3 +24,56 @@ test('index.html, manifest.webmanifest y sw.js usan rutas relativas para GitHub 
     assert.ok(html.includes(label), `Falta etiqueta clave en UI: ${label}`);
   }
 });
+
+test('index.html inicia sin errores en el navegador, crea pista de prueba offline, ejecuta autoprueba antivirus y alterna Karaoke/EQ', async () => {
+  const iframe = document.createElement('iframe');
+  iframe.style.width = '1280px';
+  iframe.style.height = '800px';
+  iframe.style.position = 'fixed';
+  iframe.style.left = '-9999px';
+
+  const runtimeErrors = [];
+  const loaded = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Timeout cargando index.html en iframe')), 8000);
+    iframe.onload = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+  });
+
+  iframe.src = `../index.html?e2e=${Date.now()}`;
+  document.body.appendChild(iframe);
+  iframe.contentWindow.addEventListener('error', (e) => runtimeErrors.push(String(e.message)));
+  iframe.contentWindow.addEventListener('unhandledrejection', (e) => runtimeErrors.push(String(e.reason)));
+
+  try {
+    await loaded;
+    const doc = iframe.contentDocument;
+
+    // Esperar a que initSonideroApp termine de inicializar IndexedDB y eventos
+    await new Promise((r) => setTimeout(r, 450));
+    assert.equal(runtimeErrors.length, 0, `Errores JS al iniciar: ${runtimeErrors.join('; ')}`);
+
+    // Crear pista de prueba offline (Banda + Karaoke)
+    doc.getElementById('loadDemoTrackBtn').click();
+    await new Promise((r) => setTimeout(r, 500));
+    const cards = doc.querySelectorAll('#songListContainer .song-card');
+    assert.ok(cards.length >= 1, 'Debe aparecer al menos 1 tarjeta de canción tras crear la pista de prueba');
+
+    // Cambiar a pestaña Ayuda y ejecutar autoprueba del Escudo Antivirus
+    doc.querySelector('[data-tab="tab-help"]').click();
+    doc.getElementById('testAntivirusBtn').click();
+    await new Promise((r) => setTimeout(r, 250));
+    const avOut = doc.getElementById('securitySelfTestOutput').textContent;
+    assert.match(avOut, /Escudo funcionando al 100%/);
+
+    // Cambiar a pestaña Karaoke y Ecualizador y verificar encendido
+    doc.querySelector('[data-tab="tab-karaoke-eq"]').click();
+    const eqBtn = doc.getElementById('eqMainToggleBtn');
+    assert.match(eqBtn.textContent, /APAGADO/);
+    eqBtn.click();
+    assert.match(eqBtn.textContent, /ENCENDIDO/);
+  } finally {
+    iframe.remove();
+  }
+});
