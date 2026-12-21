@@ -1,0 +1,24 @@
+{
+  "updatedAt": "2026-12-21",
+  "message": "Canciones compartidas por la familia desde GitHub. Agrega aquí enlaces directos MP3 libres cuando quieras enviarle música nueva.",
+  "tracks": [
+    {
+      "id": "fam-mex-marcha",
+      "title": "Marcha Zacatecas (Banda Tradicional)",
+      "artist": "Banda Sinfónica Mexicana (Dominio Público)",
+      "genre": "Banda",
+      "format": "mp3",
+      "durationSec": 215,
+      "downloadUrl": "https://archive.org/download/78_zacatecas-march_banda-de-artilleria_gbia0065622b/Zacatecas%20March%20-%20Banda%20De%20Artilleria.mp3"
+    },
+    {
+      "id": "fam-jarabe",
+      "title": "Jarabe Tapatío (Fiesta Mexicana)",
+      "artist": "Banda Tradicional (Archivo Abierto)",
+      "genre": "Banda",
+      "format": "mp3",
+      "durationSec": 165,
+      "downloadUrl": "https://archive.org/download/78_jarabe-tapatio-mexican-hat-dance_banda-de-policia-de-mexico-velino-m-preza_gbia0077271a/JARABE%20TAPATIO%20%28Mexican%20Hat%20Dance%29%20-%20BANDA%20DE%20POLICIA%20DE%20MEXICO.mp3"
+    }
+  ]
+}
