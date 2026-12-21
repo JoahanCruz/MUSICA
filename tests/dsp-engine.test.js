@@ -1,0 +1,83 @@
+import { test, assert } from './test-harness.js';
+import {
+  EQ_BANDS,
+  EQ_PRESETS,
+  processKaraokeStereoBlock,
+  createSonideroController,
+  generateOfflineDemoWavBytes,
+} from '../src/audio/dsp-engine.js';
+import { detectAudioFormat, scanAndSanitizeAudio } from '../src/security/scanner.js';
+
+test('Karaoke cancela una voz central de 1000 Hz pero preserva graves de tuba a 75 Hz (<160 Hz)', () => {
+  const sampleRate = 44100;
+  const N = 4410;
+  const voiceL = new Float32Array(N);
+  const voiceR = new Float32Array(N);
+  const tubaL = new Float32Array(N);
+  const tubaR = new Float32Array(N);
+
+  for (let i = 0; i < N; i++) {
+    const t = i / sampleRate;
+    const v = Math.sin(2 * Math.PI * 1000 * t);
+    const b = Math.sin(2 * Math.PI * 75 * t);
+    voiceL[i] = v;
+    voiceR[i] = v;
+    tubaL[i] = b;
+    tubaR[i] = b;
+  }
+
+  const outVoice = processKaraokeStereoBlock(voiceL, voiceR, {
+    enabled: true,
+    intensity: 'maximo',
+    sampleRate,
+  });
+  const outTuba = processKaraokeStereoBlock(tubaL, tubaR, {
+    enabled: true,
+    intensity: 'maximo',
+    sampleRate,
+  });
+
+  const rms = (arr) => Math.sqrt(arr.slice(1000).reduce((s, x) => s + x * x, 0) / (arr.length - 1000));
+  assert.ok(rms(outVoice.leftOut) < 0.18, 'La voz central de 1 kHz debe reducirse drásticamente');
+  assert.ok(rms(outTuba.leftOut) > 0.45, 'La tuba de 75 Hz debe conservar cuerpo y potencia');
+});
+
+test('Seguro de Fiesta evita cortar por accidente una canción que lleva >15s sonando, EQ inicia apagado y genera WAV demo válido', async () => {
+  const ctrl = createSonideroController({ partyLockSec: 15 });
+  assert.equal(ctrl.getState().eqEnabled, false);
+  assert.equal(EQ_BANDS.length, 6);
+  assert.equal(EQ_PRESETS.banda.length, 6);
+
+  const first = ctrl.requestPlayTrack({ id: '1', title: 'El Sinaloense' }, 0);
+  assert.equal(first.action, 'playing');
+
+  const accidental = ctrl.requestPlayTrack({ id: '2', title: 'La Chona' }, 40, false);
+  assert.equal(accidental.action, 'confirm_required');
+  assert.equal(ctrl.getState().currentSong.id, '1');
+
+  const forced = ctrl.requestPlayTrack({ id: '3', title: 'Mi Gusto Es' }, 40, true);
+  assert.equal(forced.action, 'playing');
+  assert.equal(ctrl.getState().currentSong.id, '3');
+
+  ctrl.enqueueNext({ id: '2', title: 'La Chona' });
+  ctrl.enqueueEnd({ id: '4', title: 'Cumbia Sampuesana' });
+  assert.equal(ctrl.getState().queue.length, 2);
+
+  const next = ctrl.advanceQueue();
+  assert.equal(next.id, '2');
+
+  ctrl.setMicTalkover(true);
+  assert.equal(ctrl.getState().targetMasterGain, 0.2);
+  ctrl.setMicTalkover(false);
+  assert.equal(ctrl.getState().targetMasterGain, 1.0);
+
+  ctrl.setEqEnabled(true);
+  ctrl.setEqPreset('banda');
+  assert.equal(ctrl.getState().eqEnabled, true);
+  assert.deepEqual(ctrl.getState().eqGains, EQ_PRESETS.banda);
+
+  const wavDemo = generateOfflineDemoWavBytes();
+  assert.equal(detectAudioFormat(wavDemo), 'wav');
+  const scanDemo = await scanAndSanitizeAudio({ fileName: 'Prueba_Banda_Karaoke.wav', bytes: wavDemo });
+  assert.equal(scanDemo.status, 'clean');
+});
