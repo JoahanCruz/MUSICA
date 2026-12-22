@@ -41,7 +41,7 @@ import {
   createPwaInstallHelper,
 } from '../pwa/updater.js';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 
 function formatTime(sec) {
   const s = Math.max(0, Math.floor(Number(sec) || 0));
@@ -228,6 +228,7 @@ async function initSonideroApp() {
       const targetId = btn.dataset.tab;
       tabBtns.forEach((b) => b.classList.toggle('active', b === btn));
       tabPanels.forEach((p) => p.classList.toggle('active', p.id === targetId));
+      if (targetId === 'tab-download') refreshHelperStatus();
       if (targetId === 'tab-usb') renderUsbExportChecklist();
       if (targetId === 'tab-help') refreshStorageStats();
     });
@@ -711,27 +712,45 @@ async function initSonideroApp() {
   });
 
   // Auxiliar local de Windows + extracción de audio/letra desde videos
+  let helperCheckInFlight = false;
   async function refreshHelperStatus() {
-    const badge = document.getElementById('helperStatusBadge');
-    const hint = document.getElementById('helperStatusHint');
-    helperState = await checkLocalHelperHealth({ helperUrl: localHelperUrl });
+    if (helperCheckInFlight) return;
+    helperCheckInFlight = true;
+    try {
+      const badge = document.getElementById('helperStatusBadge');
+      const hint = document.getElementById('helperStatusHint');
+      helperState = await checkLocalHelperHealth({ helperUrl: localHelperUrl });
 
-    badge.classList.toggle('online', helperState.online && helperState.ytDlpAvailable);
-    badge.classList.toggle('offline', !(helperState.online && helperState.ytDlpAvailable));
+      badge.classList.toggle('online', helperState.online && helperState.ytDlpAvailable);
+      badge.classList.toggle('offline', !(helperState.online && helperState.ytDlpAvailable));
 
-    if (helperState.online && helperState.ytDlpAvailable) {
-      badge.textContent = helperState.ffmpegAvailable
-        ? '🟢 Auxiliar de Windows conectado (YouTube MP3 + Letra)'
-        : '🟢 Auxiliar conectado (M4A + Letra — instala FFmpeg para MP3)';
-      hint.textContent = 'Listo: pega un link de YouTube o video público para extraer su audio y letra con revisión antivirus automática.';
-    } else if (helperState.online && !helperState.ytDlpAvailable) {
-      badge.textContent = '🟠 Auxiliar encendido, falta instalar yt-dlp';
-      hint.textContent = 'Abre herramienta-windows/INSTRUCCIONES_WINDOWS.md para instalar yt-dlp y ffmpeg en 1 paso.';
-    } else {
-      badge.textContent = '⚪ Auxiliar de Windows apagado';
-      hint.textContent = 'Para bajar enlaces de YouTube, abre herramienta-windows/iniciar_auxiliar.bat (o usa videos .mp4 directos / de tu compu o USB).';
+      if (helperState.online && helperState.ytDlpAvailable) {
+        badge.textContent = helperState.ffmpegAvailable
+          ? '🟢 Auxiliar de Windows conectado (YouTube MP3 + Letra)'
+          : '🟢 Auxiliar conectado (M4A + Letra — instala FFmpeg para MP3)';
+        hint.textContent = 'Listo: pega un link de YouTube o video público para extraer su audio y letra con revisión antivirus automática.';
+      } else if (helperState.online && !helperState.ytDlpAvailable) {
+        badge.textContent = '🟠 Auxiliar encendido, falta instalar yt-dlp';
+        hint.textContent = 'Abre herramienta-windows/INSTRUCCIONES_WINDOWS.md para instalar yt-dlp y ffmpeg en 1 paso.';
+      } else {
+        badge.textContent = '⚪ Auxiliar de Windows apagado';
+        hint.textContent = 'Para bajar enlaces de YouTube, abre herramienta-windows/iniciar_auxiliar.bat (o usa videos .mp4 directos / de tu compu o USB).';
+      }
+    } finally {
+      helperCheckInFlight = false;
     }
   }
+
+  window.addEventListener('focus', () => {
+    refreshHelperStatus();
+  });
+
+  setInterval(() => {
+    const downloadTabActive = document.getElementById('tab-download')?.classList.contains('active');
+    if (downloadTabActive && !helperState.online) {
+      refreshHelperStatus();
+    }
+  }, 6000);
 
   document.getElementById('recheckHelperBtn').addEventListener('click', async () => {
     await refreshHelperStatus();
