@@ -1,5 +1,5 @@
 {
-  "version": "1.2.0",
+  "version": "1.2.1",
   "releasedAt": "2026-12-22",
-  "notes": "Nuevo: letra de Karaoke que avanza y resalta sola junto con la canción (sincronizada exacta .LRC y avance automático estimado)."
+  "notes": "Se quitó la sección de Guía Fácil en Ayuda y Estado para dejar la pantalla más limpia."
 }

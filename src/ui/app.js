@@ -45,7 +45,7 @@ import {
   createPwaInstallHelper,
 } from '../pwa/updater.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 
 function formatTime(sec) {
   const s = Math.max(0, Math.floor(Number(sec) || 0));
