@@ -2,8 +2,8 @@
 chcp 65001 >nul
 cd /d "%~dp0"
 
-REM Cambia esta direccion por la de tu GitHub Pages cuando la subas:
-set "APP_URL=https://TU_USUARIO.github.io/musica-tio/"
+REM Enlace de tu GitHub Pages:
+set "APP_URL=https://joahancruz.github.io/MUSICA/"
 
 REM Arranca el auxiliar en silencio en segundo plano
 start "" wscript.exe "%~dp0iniciar_auxiliar_oculto.vbs"
