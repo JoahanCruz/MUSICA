@@ -4,14 +4,22 @@ Esta carpeta te permite que, en la laptop con Windows de tu familiar, la app **M
 
 ---
 
-## 1. Instalación única en su Windows (cuando estés de visita)
+## 1. Instalación automática en 1 clic *(Recomendado para su computadora)*
+
+1. Copia la carpeta `herramienta-windows` a un lugar fijo donde nadie la vaya a mover ni borrar (por ejemplo `C:\MusicaTio\herramienta-windows\`).
+2. Con internet conectado, haz doble clic en **`INSTALAR_TODO_AQUI.bat`**.
+   - Instala automáticamente **Python 3**, **yt-dlp** y **FFmpeg** (solo lo que falte).
+   - Activa el **inicio automático oculto con Windows** para que funcione solo cada vez que prenda la laptop.
+3. Si instaló Python por primera vez, reinicia la computadora una sola vez. ¡Listo!
+
+### Alternativa manual (si prefieres correr comandos)
 
 Abre **PowerShell** en la computadora de tu familiar y ejecuta:
 
 ```powershell
 winget install Python.Python.3.12
 winget install yt-dlp.yt-dlp
-winget install Gyan.FFmpeg
+winget install yt-dlp.FFmpeg
 ```
 
 *(Cierra y vuelve a abrir PowerShell después de instalar para que Windows reconozca los comandos).*

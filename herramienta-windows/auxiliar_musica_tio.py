@@ -118,10 +118,36 @@ def vtt_to_plain_lyrics(vtt_text):
     return "\n".join(cleaned)
 
 
+def safe_print(*args, **kwargs):
+    try:
+        print(*args, **kwargs)
+    except Exception:
+        pass
+
+
+def _find_in_winget_dirs(exe_name):
+    local_app = os.environ.get("LOCALAPPDATA", "")
+    if not local_app:
+        return None
+    links_path = os.path.join(local_app, "Microsoft", "WinGet", "Links", exe_name)
+    if os.path.isfile(links_path):
+        return links_path
+    pkg_root = os.path.join(local_app, "Microsoft", "WinGet", "Packages")
+    if os.path.isdir(pkg_root):
+        target_low = exe_name.lower()
+        for root, _dirs, files in os.walk(pkg_root):
+            for fname in files:
+                if fname.lower() == target_low:
+                    return os.path.join(root, fname)
+    return None
+
+
 def find_binaries():
+    yt_dlp = shutil.which("yt-dlp") or _find_in_winget_dirs("yt-dlp.exe")
+    ffmpeg = shutil.which("ffmpeg") or _find_in_winget_dirs("ffmpeg.exe")
     return {
-        "yt_dlp": shutil.which("yt-dlp"),
-        "ffmpeg": shutil.which("ffmpeg"),
+        "yt_dlp": yt_dlp,
+        "ffmpeg": ffmpeg,
     }
 
 
@@ -310,7 +336,7 @@ def extract_video_audio_and_lyrics(url):
             "error": "La descarga tardó demasiado por la conexión lenta. Intenta de nuevo cuando mejore la señal.",
         }
     except Exception as exc:
-        print(f"[ERROR Auxiliar] {type(exc).__name__}: {exc}")
+        safe_print(f"[ERROR Auxiliar] {type(exc).__name__}: {exc}")
         return 500, {
             "ok": False,
             "error": "Ocurrió un error interno al procesar el video en el Auxiliar de Windows.",
@@ -393,16 +419,16 @@ def main():
     args = parser.parse_args()
 
     bins = find_binaries()
-    print(f"Auxiliar Música Tío v{SERVICE_VERSION} listo en http://{DEFAULT_HOST}:{args.port}")
-    print(f" - yt-dlp disponible: {'SI' if bins['yt_dlp'] else 'NO (ver INSTRUCCIONES_WINDOWS.md)'}")
-    print(f" - ffmpeg disponible: {'SI' if bins['ffmpeg'] else 'NO (usará audio directo m4a/webm)'}")
-    print("Deja esta ventana abierta (o usa Instalar_Inicio_Automatico.bat para iniciarlo oculto con Windows).")
+    safe_print(f"Auxiliar Música Tío v{SERVICE_VERSION} listo en http://{DEFAULT_HOST}:{args.port}")
+    safe_print(f" - yt-dlp disponible: {'SI' if bins['yt_dlp'] else 'NO (ejecuta INSTALAR_TODO_AQUI.bat)'}")
+    safe_print(f" - ffmpeg disponible: {'SI' if bins['ffmpeg'] else 'NO (usará audio directo m4a/webm)'}")
+    safe_print("Deja esta ventana abierta (o usa INSTALAR_TODO_AQUI.bat para iniciarlo oculto con Windows).")
 
     server = create_server(host=DEFAULT_HOST, port=args.port)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nAuxiliar detenido.")
+        safe_print("\nAuxiliar detenido.")
     finally:
         server.server_close()
 
