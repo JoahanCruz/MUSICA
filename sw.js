@@ -1,4 +1,4 @@
-const CACHE_NAME = 'musica-tio-shell-v1.2.1';
+const CACHE_NAME = 'musica-tio-shell-v1.2.2';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -30,7 +30,13 @@ const DYNAMIC_JSON_FILES = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL_ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        APP_SHELL_ASSETS.map((url) =>
+          cache.add(new Request(url, { cache: 'reload' }))
+        )
+      )
+    )
   );
 });
 

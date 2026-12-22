@@ -1,5 +1,5 @@
 {
-  "version": "1.2.1",
+  "version": "1.2.2",
   "releasedAt": "2026-12-22",
-  "notes": "Se quitó la sección de Guía Fácil en Ayuda y Estado para dejar la pantalla más limpia."
+  "notes": "Mejora en auto-actualización para evitar que el navegador conserve archivos viejos de GitHub Pages."
 }

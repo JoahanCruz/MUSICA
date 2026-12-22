@@ -45,7 +45,7 @@ import {
   createPwaInstallHelper,
 } from '../pwa/updater.js';
 
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.2.2';
 
 function formatTime(sec) {
   const s = Math.max(0, Math.floor(Number(sec) || 0));
@@ -1364,6 +1364,10 @@ async function initSonideroApp() {
     const res = await updater.checkForRemoteUpdate();
     if (!res.updateAvailable) {
       showToast('Ya tienes instalada la versión más reciente.', 'success');
+    } else if (res.deferred) {
+      showToast(`Mejora v${res.remoteVersion} lista: se aplicará en cuanto pauses la música.`, 'info');
+    } else {
+      showToast(`Descargando mejora v${res.remoteVersion}... se aplicará sola en unos segundos.`, 'success');
     }
   });
 
