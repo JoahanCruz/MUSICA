@@ -220,6 +220,8 @@ def extract_video_audio_and_lyrics(url):
             cmd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=180,
             shell=False,
         )
@@ -278,7 +280,7 @@ def extract_video_audio_and_lyrics(url):
         # Subtítulos / letra si el video la incluía
         lyrics = ""
         lyrics_source = ""
-        sub_path = _pick_subtitle_file(temp_dir)
+        sub_path = _pick_best_subtitle_file(temp_dir)
         if sub_path:
             try:
                 with open(sub_path, "r", encoding="utf-8", errors="replace") as sf:
@@ -307,7 +309,8 @@ def extract_video_audio_and_lyrics(url):
             "ok": False,
             "error": "La descarga tardó demasiado por la conexión lenta. Intenta de nuevo cuando mejore la señal.",
         }
-    except Exception:
+    except Exception as exc:
+        print(f"[ERROR Auxiliar] {type(exc).__name__}: {exc}")
         return 500, {
             "ok": False,
             "error": "Ocurrió un error interno al procesar el video en el Auxiliar de Windows.",

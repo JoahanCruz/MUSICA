@@ -97,6 +97,43 @@ dicen que nací en El Roble
             server.shutdown()
             server.server_close()
 
+    def test_extract_video_audio_and_lyrics_reads_mp3_metadata_and_vtt_subtitles(self):
+        mod = load_helper_module()
+        orig_find = mod.find_binaries
+        orig_run = mod.subprocess.run
+
+        def fake_run(cmd, **kwargs):
+            out_idx = cmd.index("-o") + 1
+            temp_dir = os.path.dirname(cmd[out_idx])
+            with open(os.path.join(temp_dir, "demo123.mp3"), "wb") as f:
+                f.write(b"\xff\xfb\x90\x00" + b"\x55" * 413)
+            with open(os.path.join(temp_dir, "demo123.info.json"), "w", encoding="utf-8") as f:
+                json.dump({"title": "El Ahuate", "uploader": "Banda Prueba", "duration": 210}, f)
+            with open(os.path.join(temp_dir, "demo123.es.vtt"), "w", encoding="utf-8") as f:
+                f.write("WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nSonando El Ahuate\n")
+
+            class FakeProc:
+                returncode = 0
+                stdout = ""
+                stderr = ""
+            return FakeProc()
+
+        try:
+            mod.find_binaries = lambda: {"yt_dlp": "yt-dlp", "ffmpeg": "C:/ffmpeg/bin/ffmpeg.exe"}
+            mod.subprocess.run = fake_run
+            code, res = mod.extract_video_audio_and_lyrics("https://www.youtube.com/watch?v=demo123")
+            self.assertEqual(code, 200)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["title"], "El Ahuate")
+            self.assertEqual(res["artist"], "Banda Prueba")
+            self.assertEqual(res["format"], "mp3")
+            self.assertEqual(res["durationSec"], 210)
+            self.assertEqual(res["lyrics"], "Sonando El Ahuate")
+            self.assertTrue(len(res["audioBase64"]) > 0)
+        finally:
+            mod.find_binaries = orig_find
+            mod.subprocess.run = orig_run
+
 
 if __name__ == "__main__":
     unittest.main()
