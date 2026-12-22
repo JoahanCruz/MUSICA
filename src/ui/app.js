@@ -45,7 +45,16 @@ import {
   createPwaInstallHelper,
 } from '../pwa/updater.js';
 
-const APP_VERSION = '1.2.2';
+const APP_VERSION = '1.2.3';
+
+function formatStorageSize(bytes) {
+  const b = Number(bytes) || 0;
+  const mb = b / (1024 * 1024);
+  if (mb >= 1024) {
+    return `${(mb / 1024).toFixed(2)} GB usados`;
+  }
+  return `${mb.toFixed(1)} MB usados`;
+}
 
 function formatTime(sec) {
   const s = Math.max(0, Math.floor(Number(sec) || 0));
@@ -1333,9 +1342,7 @@ async function initSonideroApp() {
   async function refreshStorageStats() {
     const est = await db.getStorageEstimate();
     document.getElementById('statSongCount').textContent = String(est.songCount);
-    document.getElementById('statUsedSpace').textContent = est.quotaBytes
-      ? `${formatMegabytes(est.songBytes)} (de ${ (est.quotaBytes / (1024 * 1024 * 1024)).toFixed(0) } GB disponibles)`
-      : formatMegabytes(est.songBytes);
+    document.getElementById('statUsedSpace').textContent = formatStorageSize(est.songBytes);
     document.getElementById('statAppVersion').textContent = `v${APP_VERSION}`;
   }
 

@@ -1,5 +1,5 @@
 {
-  "version": "1.2.2",
+  "version": "1.2.3",
   "releasedAt": "2026-12-22",
-  "notes": "Mejora en auto-actualización para evitar que el navegador conserve archivos viejos de GitHub Pages."
+  "notes": "El indicador de Espacio Usado ahora muestra únicamente la memoria consumida (sin tope fijo)."
 }
