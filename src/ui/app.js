@@ -28,6 +28,10 @@ import {
   extractAudioFromVideoBytes,
 } from '../audio/video-to-audio.js';
 import {
+  parseSyncedOrPlainLyrics,
+  findActiveLyricIndex,
+} from '../audio/karaoke-sync.js';
+import {
   EQ_BANDS,
   createSonideroController,
   createWebAudioGraph,
@@ -41,7 +45,7 @@ import {
   createPwaInstallHelper,
 } from '../pwa/updater.js';
 
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.2.0';
 
 function formatTime(sec) {
   const s = Math.max(0, Math.floor(Number(sec) || 0));
@@ -328,6 +332,8 @@ async function initSonideroApp() {
     if (dur > 0) {
       document.getElementById('seekSlider').value = String(Math.round((cur / dur) * 1000));
     }
+
+    updateLiveKaraokeHighlight(cur);
 
     const st = controller.getState();
     if (crossfadingOut && dur > 0 && dur - cur > st.crossfadeSec) {
@@ -891,11 +897,87 @@ async function initSonideroApp() {
     }
   });
 
-  // SECCIÓN 3: Karaoke, Letras, Ecualizador y Efectos
+  // SECCIÓN 3: Karaoke, Letras Sincronizadas, Ecualizador y Efectos
   let activeLyricsSongId = null;
+  let activeLyricsLrc = '';
+  let activeLyricsDurationSec = 0;
+  let parsedKaraokeLines = [];
+  let parsedKaraokeMode = 'none';
+  let lastHighlightedLineIdx = -2;
+  let fsAutoScrollEnabled = true;
+
+  function renderKaraokeFullscreenLines(rawPlainText, rawLrcText, durationSec) {
+    const contentEl = document.getElementById('fsLyricsContent');
+    const badgeEl = document.getElementById('fsLyricsSyncBadge');
+    const parsed = parseSyncedOrPlainLyrics({
+      lyrics: rawPlainText,
+      lyricsLrc: rawLrcText,
+      durationSec,
+    });
+
+    parsedKaraokeLines = parsed.lines;
+    parsedKaraokeMode = parsed.mode;
+    lastHighlightedLineIdx = -2;
+
+    if (parsed.mode === 'synced') {
+      badgeEl.textContent = '🟢 Sincronizada exacta (.LRC) — pulsa una línea para saltar';
+      badgeEl.style.background = '#15803d';
+    } else if (parsed.mode === 'proportional') {
+      badgeEl.textContent = '🟡 Avance automático estimado — pulsa una línea para saltar';
+      badgeEl.style.background = '#b45309';
+    } else {
+      badgeEl.textContent = 'Sin letra aún';
+      badgeEl.style.background = '#334155';
+    }
+
+    if (parsed.lines.length === 0) {
+      contentEl.innerHTML = `<div class="fs-lyrics-empty">Esta canción aún no tiene letra escrita. Ciérrala y pulsa <strong>"🔎 Buscar Letra Automática"</strong> o pégala en el cuadro de texto.</div>`;
+      return;
+    }
+
+    contentEl.innerHTML = parsed.lines.map((line, idx) =>
+      `<div class="karaoke-line upcoming" data-lidx="${idx}" data-time="${line.timeSec}">${escapeHtml(line.text)}</div>`
+    ).join('');
+
+    contentEl.querySelectorAll('.karaoke-line').forEach((row) => {
+      row.addEventListener('click', () => {
+        const t = Number(row.dataset.time);
+        if (Number.isFinite(t) && audioEl.src) {
+          audioEl.currentTime = Math.max(0, t);
+          resetCrossfadeState();
+          updateLiveKaraokeHighlight(audioEl.currentTime);
+        }
+      });
+    });
+
+    updateLiveKaraokeHighlight(audioEl.currentTime || 0);
+  }
+
+  function updateLiveKaraokeHighlight(currentTimeSec) {
+    if (parsedKaraokeLines.length === 0) return;
+    const modalOpen = !document.getElementById('fullscreenLyricsModal').classList.contains('hidden');
+    if (!modalOpen) return;
+
+    const activeIdx = findActiveLyricIndex(parsedKaraokeLines, currentTimeSec);
+    if (activeIdx === lastHighlightedLineIdx) return;
+    lastHighlightedLineIdx = activeIdx;
+
+    const rows = document.querySelectorAll('#fsLyricsContent .karaoke-line');
+    rows.forEach((row, idx) => {
+      row.classList.toggle('active', idx === activeIdx);
+      row.classList.toggle('past', activeIdx >= 0 && idx < activeIdx);
+      row.classList.toggle('upcoming', activeIdx < 0 || idx > activeIdx);
+    });
+
+    if (fsAutoScrollEnabled && activeIdx >= 0 && rows[activeIdx]) {
+      rows[activeIdx].scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }
 
   function syncLyricsEditorForSong(song) {
     activeLyricsSongId = song?.id || null;
+    activeLyricsLrc = song?.lyricsLrc || '';
+    activeLyricsDurationSec = Number(song?.durationSec) || 0;
     document.getElementById('lyricsSongHeading').textContent = song
       ? `📺 Letra: ${song.title}`
       : '📺 Letra para Cantar';
@@ -903,8 +985,7 @@ async function initSonideroApp() {
     document.getElementById('fsLyricsTitle').textContent = song
       ? `🎤 ${song.title} — ${song.artist}`
       : '🎤 Karaoke — Letra en Grande';
-    document.getElementById('fsLyricsContent').textContent =
-      song?.lyrics || 'Esta canción aún no tiene letra escrita. Ciérrala y pégala en el cuadro de texto para verla aquí en gigante.';
+    renderKaraokeFullscreenLines(song?.lyrics || '', activeLyricsLrc, activeLyricsDurationSec);
   }
 
   document.getElementById('karaokeMainToggleBtn').addEventListener('click', () => {
@@ -953,7 +1034,10 @@ async function initSonideroApp() {
       const found = await fetchLyricsFromLrclib({ title: song.title, artist: song.artist });
       if (found.ok) {
         document.getElementById('karaokeLyricsInput').value = found.lyrics;
-        const updated = await db.updateSongMeta(targetId, { lyrics: found.lyrics });
+        const updated = await db.updateSongMeta(targetId, {
+          lyrics: found.lyrics,
+          lyricsLrc: found.syncedLyrics || '',
+        });
         syncLyricsEditorForSong(updated);
         showToast(found.userMessage, 'success');
       } else {
@@ -967,10 +1051,25 @@ async function initSonideroApp() {
 
   document.getElementById('openFullscreenLyricsBtn').addEventListener('click', () => {
     const currentText = document.getElementById('karaokeLyricsInput').value.trim();
-    if (currentText) {
-      document.getElementById('fsLyricsContent').textContent = currentText;
-    }
+    const realDur = Number.isFinite(audioEl.duration) && audioEl.duration > 0
+      ? audioEl.duration
+      : activeLyricsDurationSec;
     document.getElementById('fullscreenLyricsModal').classList.remove('hidden');
+    renderKaraokeFullscreenLines(currentText, activeLyricsLrc, realDur);
+  });
+
+  document.getElementById('fsAutoScrollToggleBtn').addEventListener('click', () => {
+    fsAutoScrollEnabled = !fsAutoScrollEnabled;
+    const btn = document.getElementById('fsAutoScrollToggleBtn');
+    btn.classList.toggle('btn-success', fsAutoScrollEnabled);
+    btn.classList.toggle('btn-secondary', !fsAutoScrollEnabled);
+    btn.textContent = fsAutoScrollEnabled
+      ? '🔄 Avance Automático: SÍ'
+      : '⏸ Avance Automático: PAUSADO';
+    if (fsAutoScrollEnabled) {
+      lastHighlightedLineIdx = -2;
+      updateLiveKaraokeHighlight(audioEl.currentTime || 0);
+    }
   });
 
   document.getElementById('closeFullscreenLyricsBtn').addEventListener('click', () => {

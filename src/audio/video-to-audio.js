@@ -192,6 +192,7 @@ export async function extractSongViaLocalHelper({
   }
 
   let lyrics = String(helperData.lyrics || '').trim();
+  let lyricsLrc = '';
   let lyricsNote = lyrics ? 'con letra del video' : '';
 
   if (!lyrics) {
@@ -201,7 +202,8 @@ export async function extractSongViaLocalHelper({
     const foundLyrics = await fetchLyricsFromLrclib({ title, artist, fetchImpl });
     if (foundLyrics.ok) {
       lyrics = foundLyrics.lyrics;
-      lyricsNote = 'con letra encontrada automáticamente';
+      lyricsLrc = foundLyrics.syncedLyrics || '';
+      lyricsNote = lyricsLrc ? 'con letra sincronizada' : 'con letra encontrada automáticamente';
     }
   }
 
@@ -216,6 +218,7 @@ export async function extractSongViaLocalHelper({
       sha256: verdict.sha256,
       durationSec: Number(helperData.durationSec) || 0,
       lyrics,
+      lyricsLrc,
       source: 'video_helper',
     });
   } catch {
@@ -308,9 +311,13 @@ export async function extractAudioFromVideoBytes({
   }
 
   let lyrics = '';
+  let lyricsLrc = '';
   if (globalThis.navigator?.onLine) {
     const found = await fetchLyricsFromLrclib({ title: guessedTitle });
-    if (found.ok) lyrics = found.lyrics;
+    if (found.ok) {
+      lyrics = found.lyrics;
+      lyricsLrc = found.syncedLyrics || '';
+    }
   }
 
   let saveRes;
@@ -324,6 +331,7 @@ export async function extractAudioFromVideoBytes({
       sha256: verdict.sha256,
       durationSec: Math.round(decoded.duration || 0),
       lyrics,
+      lyricsLrc,
       source: 'video_local',
     });
   } catch {

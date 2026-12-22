@@ -23,6 +23,7 @@ ALL_SUITES = [
     "music-sources",
     "video-lyrics",
     "dsp-engine",
+    "karaoke-sync",
     "updater",
     "app-integration",
 ]

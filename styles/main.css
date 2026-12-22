@@ -962,3 +962,45 @@ body {
 .video-local-row {
   margin-top: 12px;
 }
+
+/* LÍNEAS SINCRONIZADAS EN PANTALLA GIGANTE DE KARAOKE */
+.karaoke-line {
+  padding: 10px 18px;
+  margin: 8px auto;
+  max-width: 960px;
+  border-radius: 12px;
+  cursor: pointer;
+  color: #94a3b8;
+  transition: transform 0.22s ease, color 0.22s ease, background-color 0.22s ease, opacity 0.22s ease;
+  opacity: 0.72;
+}
+
+.karaoke-line:hover {
+  background: rgba(255, 255, 255, 0.06);
+  opacity: 0.95;
+}
+
+.karaoke-line.past {
+  color: #64748b;
+  opacity: 0.45;
+}
+
+.karaoke-line.active {
+  color: #fef08a;
+  background: rgba(245, 158, 11, 0.22);
+  border: 2px solid rgba(251, 191, 36, 0.7);
+  transform: scale(1.04);
+  opacity: 1;
+  text-shadow: 0 2px 12px rgba(245, 158, 11, 0.45);
+}
+
+.karaoke-line.upcoming {
+  color: #e2e8f0;
+  opacity: 0.86;
+}
+
+.fs-lyrics-empty {
+  padding: 40px 20px;
+  color: #cbd5e1;
+  font-size: 1.4rem;
+}

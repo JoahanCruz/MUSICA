@@ -517,11 +517,15 @@
   <div id="fullscreenLyricsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fsLyricsTitle">
     <div class="modal-card modal-fullscreen">
       <div class="section-header-row">
-        <h2 id="fsLyricsTitle">🎤 Karaoke — Letra en Grande</h2>
+        <div>
+          <h2 id="fsLyricsTitle">🎤 Karaoke — Letra en Grande</h2>
+          <span id="fsLyricsSyncBadge" class="mini-badge">Avance automático listo</span>
+        </div>
         <div class="button-row-wrap">
-          <button id="fsFontSmallerBtn" class="btn btn-secondary" type="button">A- Letra</button>
-          <button id="fsFontBiggerBtn" class="btn btn-secondary" type="button">A+ Letra Más Grande</button>
-          <button id="closeFullscreenLyricsBtn" class="btn btn-danger" type="button">✖ Cerrar</button>
+          <button id="fsAutoScrollToggleBtn" class="btn btn-success btn-small" type="button">🔄 Avance Automático: SÍ</button>
+          <button id="fsFontSmallerBtn" class="btn btn-secondary btn-small" type="button">A- Letra</button>
+          <button id="fsFontBiggerBtn" class="btn btn-secondary btn-small" type="button">A+ Más Grande</button>
+          <button id="closeFullscreenLyricsBtn" class="btn btn-danger btn-small" type="button">✖ Cerrar</button>
         </div>
       </div>
       <div id="fsLyricsContent" class="fs-lyrics-content"></div>

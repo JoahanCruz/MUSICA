@@ -1,4 +1,4 @@
-const CACHE_NAME = 'musica-tio-shell-v1.1.1';
+const CACHE_NAME = 'musica-tio-shell-v1.2.0';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -17,6 +17,7 @@ const APP_SHELL_ASSETS = [
   './src/search/music-sources.js',
   './src/search/lyrics-finder.js',
   './src/audio/video-to-audio.js',
+  './src/audio/karaoke-sync.js',
   './src/audio/dsp-engine.js',
   './src/pwa/updater.js',
 ];

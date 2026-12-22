@@ -73,17 +73,21 @@ export async function fetchLyricsFromLrclib({
     const candidates = Array.isArray(list) ? list : [];
 
     for (const item of candidates) {
+      const rawSynced = String(item?.syncedLyrics || '').trim();
       const plain = String(item?.plainLyrics || '').trim();
-      const synced = stripLrcTimestamps(item?.syncedLyrics || '');
-      const chosen = plain || synced;
+      const syncedPlain = stripLrcTimestamps(rawSynced);
+      const chosen = plain || syncedPlain;
       if (chosen) {
         return {
           ok: true,
           lyrics: chosen,
+          syncedLyrics: rawSynced,
           source: 'LRCLIB',
           matchedTitle: item?.trackName || cleanTitle,
           matchedArtist: item?.artistName || cleanArtist,
-          userMessage: 'Letra encontrada automáticamente y lista para Karaoke.',
+          userMessage: rawSynced
+            ? 'Letra sincronizada encontrada: avanzará sola junto con la canción.'
+            : 'Letra encontrada automáticamente y lista para Karaoke.',
         };
       }
     }
@@ -95,15 +99,19 @@ export async function fetchLyricsFromLrclib({
       if (fallbackResp.ok) {
         const fbList = await fallbackResp.json();
         for (const item of Array.isArray(fbList) ? fbList : []) {
-          const chosen = String(item?.plainLyrics || '').trim() || stripLrcTimestamps(item?.syncedLyrics || '');
+          const rawSynced = String(item?.syncedLyrics || '').trim();
+          const chosen = String(item?.plainLyrics || '').trim() || stripLrcTimestamps(rawSynced);
           if (chosen) {
             return {
               ok: true,
               lyrics: chosen,
+              syncedLyrics: rawSynced,
               source: 'LRCLIB',
               matchedTitle: item?.trackName || cleanTitle,
               matchedArtist: item?.artistName || '',
-              userMessage: 'Letra encontrada automáticamente y lista para Karaoke.',
+              userMessage: rawSynced
+                ? 'Letra sincronizada encontrada: avanzará sola junto con la canción.'
+                : 'Letra encontrada automáticamente y lista para Karaoke.',
             };
           }
         }
