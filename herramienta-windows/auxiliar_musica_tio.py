@@ -1,0 +1,408 @@
+#!/usr/bin/env python3
+"""Auxiliar local seguro para Música Tío (Windows).
+
+Escucha únicamente en 127.0.0.1:47821 para permitir que la PWA de Música Tío
+extraiga audio y subtítulos/letras de enlaces de video mediante yt-dlp (+ ffmpeg)
+sin depender de servidores externos en la nube.
+"""
+
+import argparse
+import base64
+import html
+import http.server
+import ipaddress
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import urllib.parse
+
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 47821
+SERVICE_NAME = "musica-tio-auxiliar"
+SERVICE_VERSION = "1.0.0"
+MAX_AUDIO_BYTES = 40 * 1024 * 1024  # 40 MB límite de seguridad para RAM del navegador
+
+AUDIO_EXTENSIONS = (".mp3", ".m4a", ".ogg", ".opus", ".webm", ".wav", ".flac")
+ALLOWED_ORIGIN_RE = re.compile(
+    r"^(https://[a-z0-9-]+\.github\.io|http://(localhost|127\.0\.0\.1)(:\d+)?)$",
+    re.IGNORECASE,
+)
+
+
+def is_allowed_origin(origin):
+    if not origin:
+        return False
+    return bool(ALLOWED_ORIGIN_RE.match(origin.strip()))
+
+
+def _is_private_or_local_host(hostname):
+    host = (hostname or "").strip().lower().strip("[]")
+    if not host:
+        return True
+    if host in ("localhost", "localhost.localdomain") or host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+            or ip.is_unspecified
+        )
+    except ValueError:
+        return False
+
+
+def validate_video_url(raw_url):
+    url = str(raw_url or "").strip()
+    if not url:
+        return False, "Pega un enlace de video válido para empezar."
+    if url.startswith("-") or any(ord(ch) < 32 for ch in url):
+        return False, "El enlace contiene caracteres no permitidos."
+    if len(url) > 2048:
+        return False, "El enlace es demasiado largo."
+
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        return False, "Solo se aceptan enlaces que empiecen con http:// o https://."
+    if not parsed.hostname:
+        return False, "El enlace de video no es válido."
+    if _is_private_or_local_host(parsed.hostname):
+        return False, "Por seguridad no se permiten enlaces a direcciones internas o locales."
+
+    return True, url
+
+
+def vtt_to_plain_lyrics(vtt_text):
+    if not vtt_text:
+        return ""
+
+    raw_lines = str(vtt_text).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    cleaned = []
+
+    for raw in raw_lines:
+        line = raw.strip()
+        if not line:
+            continue
+        upper = line.upper()
+        if (
+            upper.startswith("WEBVTT")
+            or upper.startswith("KIND:")
+            or upper.startswith("LANGUAGE:")
+            or upper.startswith("NOTE")
+            or upper.startswith("STYLE")
+        ):
+            continue
+        if "-->" in line:
+            continue
+        if re.fullmatch(r"\d+", line):
+            continue
+
+        # Quitar etiquetas VTT/HTML como <c>, </c>, <00:00:01.500>
+        line = re.sub(r"<[^>]+>", "", line)
+        line = html.unescape(line)
+        line = re.sub(r"\s+", " ", line).strip()
+        if not line:
+            continue
+
+        # Ignorar repeticiones consecutivas típicas de subtítulos automáticos de YouTube
+        if cleaned and cleaned[-1].lower() == line.lower():
+            continue
+        cleaned.append(line)
+
+    return "\n".join(cleaned)
+
+
+def find_binaries():
+    return {
+        "yt_dlp": shutil.which("yt-dlp"),
+        "ffmpeg": shutil.which("ffmpeg"),
+    }
+
+
+def _pick_best_subtitle_file(temp_dir):
+    vtt_files = [
+        os.path.join(temp_dir, name)
+        for name in os.listdir(temp_dir)
+        if name.lower().endswith(".vtt")
+    ]
+    if not vtt_files:
+        return None
+
+    def rank(path):
+        low = os.path.basename(path).lower()
+        if ".es" in low and ".es-" not in low:
+            return 0
+        if ".es-" in low or ".es." in low:
+            return 1
+        if ".en" in low:
+            return 2
+        return 3
+
+    vtt_files.sort(key=rank)
+    return vtt_files[0]
+
+
+def _pick_audio_file(temp_dir):
+    candidates = []
+    for name in os.listdir(temp_dir):
+        low = name.lower()
+        if any(low.endswith(ext) for ext in AUDIO_EXTENSIONS):
+            candidates.append(os.path.join(temp_dir, name))
+    if not candidates:
+        return None
+    # Preferir mp3 o m4a si existen varios
+    candidates.sort(key=lambda p: (0 if p.lower().endswith(".mp3") else 1 if p.lower().endswith(".m4a") else 2))
+    return candidates[0]
+
+
+def extract_video_audio_and_lyrics(url):
+    ok, result = validate_video_url(url)
+    if not ok:
+        return 400, {"ok": False, "error": result}
+
+    bins = find_binaries()
+    yt_dlp = bins["yt_dlp"]
+    ffmpeg = bins["ffmpeg"]
+
+    if not yt_dlp:
+        return 503, {
+            "ok": False,
+            "error": (
+                "Falta instalar yt-dlp en esta computadora con Windows. "
+                "Sigue la guía en herramienta-windows/INSTRUCCIONES_WINDOWS.md."
+            ),
+        }
+
+    temp_dir = tempfile.mkdtemp(prefix="musica_tio_dl_")
+    try:
+        output_tpl = os.path.join(temp_dir, "%(id)s.%(ext)s")
+        cmd = [
+            yt_dlp,
+            "--no-playlist",
+            "--no-warnings",
+            "--ignore-errors",
+            "--write-info-json",
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-langs",
+            "es.*,es,en",
+            "--sub-format",
+            "vtt",
+            "-o",
+            output_tpl,
+        ]
+
+        if ffmpeg:
+            cmd.extend([
+                "--ffmpeg-location",
+                os.path.dirname(ffmpeg),
+                "--extract-audio",
+                "--audio-format",
+                "mp3",
+                "--audio-quality",
+                "192K",
+            ])
+        else:
+            cmd.extend([
+                "-f",
+                "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio",
+            ])
+
+        cmd.extend(["--", result])
+
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=180,
+            shell=False,
+        )
+
+        audio_path = _pick_audio_file(temp_dir)
+        if not audio_path:
+            stderr_low = (proc.stderr or "").lower()
+            if "sign in to confirm" in stderr_low or "not a bot" in stderr_low or "captcha" in stderr_low:
+                return 422, {
+                    "ok": False,
+                    "error": (
+                        "La plataforma pidió una verificación humana o inicio de sesión y no permite descargar este enlace automáticamente."
+                    ),
+                }
+            if "private video" in stderr_low or "unavailable" in stderr_low:
+                return 404, {
+                    "ok": False,
+                    "error": "Este video es privado o ya no está disponible.",
+                }
+            return 502, {
+                "ok": False,
+                "error": (
+                    "No se pudo obtener el audio de este enlace. Verifica que el enlace sea público y que tengas buena señal de internet."
+                ),
+            }
+
+        file_size = os.path.getsize(audio_path)
+        if file_size > MAX_AUDIO_BYTES:
+            return 413, {
+                "ok": False,
+                "error": "El audio dura demasiado y rebasa el límite recomendado de 40 MB para guardarlo seguro en la app.",
+            }
+
+        # Metadatos
+        title = os.path.splitext(os.path.basename(audio_path))[0]
+        artist = "Video Extraído"
+        duration_sec = 0
+        for name in os.listdir(temp_dir):
+            if name.lower().endswith(".info.json"):
+                try:
+                    with open(os.path.join(temp_dir, name), "r", encoding="utf-8") as fh:
+                        info = json.load(fh)
+                    title = str(info.get("track") or info.get("title") or title).strip()
+                    artist = str(
+                        info.get("artist")
+                        or info.get("creator")
+                        or info.get("uploader")
+                        or info.get("channel")
+                        or artist
+                    ).strip()
+                    duration_sec = int(info.get("duration") or 0)
+                except Exception:
+                    pass
+                break
+
+        # Subtítulos / letra si el video la incluía
+        lyrics = ""
+        lyrics_source = ""
+        sub_path = _pick_subtitle_file(temp_dir)
+        if sub_path:
+            try:
+                with open(sub_path, "r", encoding="utf-8", errors="replace") as sf:
+                    lyrics = vtt_to_plain_lyrics(sf.read())
+                if lyrics:
+                    lyrics_source = "Subtítulos del video"
+            except Exception:
+                lyrics = ""
+
+        with open(audio_path, "rb") as af:
+            audio_bytes = af.read()
+
+        ext = os.path.splitext(audio_path)[1].lstrip(".").lower() or "mp3"
+        return 200, {
+            "ok": True,
+            "title": title,
+            "artist": artist,
+            "format": ext,
+            "durationSec": duration_sec,
+            "lyrics": lyrics,
+            "lyricsSource": lyrics_source,
+            "audioBase64": base64.b64encode(audio_bytes).decode("ascii"),
+        }
+    except subprocess.TimeoutExpired:
+        return 504, {
+            "ok": False,
+            "error": "La descarga tardó demasiado por la conexión lenta. Intenta de nuevo cuando mejore la señal.",
+        }
+    except Exception:
+        return 500, {
+            "ok": False,
+            "error": "Ocurrió un error interno al procesar el video en el Auxiliar de Windows.",
+        }
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def make_handler_class():
+    class AuxiliarHandler(http.server.BaseHTTPRequestHandler):
+        def _send_cors_headers(self):
+            origin = self.headers.get("Origin", "")
+            if is_allowed_origin(origin):
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+
+        def _send_json(self, status_code, payload):
+            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status_code)
+            self._send_cors_headers()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_OPTIONS(self):
+            self.send_response(204)
+            self._send_cors_headers()
+            self.end_headers()
+
+        def do_GET(self):
+            path = urllib.parse.urlparse(self.path).path
+            if path == "/health":
+                bins = find_binaries()
+                self._send_json(200, {
+                    "ok": True,
+                    "service": SERVICE_NAME,
+                    "version": SERVICE_VERSION,
+                    "ytDlpAvailable": bool(bins["yt_dlp"]),
+                    "ffmpegAvailable": bool(bins["ffmpeg"]),
+                })
+                return
+            self._send_json(404, {"ok": False, "error": "Ruta no encontrada."})
+
+        def do_POST(self):
+            path = urllib.parse.urlparse(self.path).path
+            if path != "/extract":
+                self._send_json(404, {"ok": False, "error": "Ruta no encontrada."})
+                return
+
+            try:
+                content_len = int(self.headers.get("Content-Length", "0"))
+                if content_len <= 0 or content_len > 16384:
+                    raise ValueError("Invalid body size")
+                body = self.rfile.read(content_len).decode("utf-8", errors="replace")
+                data = json.loads(body)
+            except Exception:
+                self._send_json(400, {"ok": False, "error": "La solicitud enviada no es válida."})
+                return
+
+            status_code, payload = extract_video_audio_and_lyrics(data.get("url", ""))
+            self._send_json(status_code, payload)
+
+        def log_message(self, fmt, *args):
+            pass
+
+    return AuxiliarHandler
+
+
+def create_server(host=DEFAULT_HOST, port=DEFAULT_PORT):
+    return http.server.ThreadingHTTPServer((host, port), make_handler_class())
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Auxiliar local seguro para Música Tío")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    args = parser.parse_args()
+
+    bins = find_binaries()
+    print(f"Auxiliar Música Tío v{SERVICE_VERSION} listo en http://{DEFAULT_HOST}:{args.port}")
+    print(f" - yt-dlp disponible: {'SI' if bins['yt_dlp'] else 'NO (ver INSTRUCCIONES_WINDOWS.md)'}")
+    print(f" - ffmpeg disponible: {'SI' if bins['ffmpeg'] else 'NO (usará audio directo m4a/webm)'}")
+    print("Deja esta ventana abierta (o usa Instalar_Inicio_Automatico.bat para iniciarlo oculto con Windows).")
+
+    server = create_server(host=DEFAULT_HOST, port=args.port)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nAuxiliar detenido.")
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

@@ -158,6 +158,37 @@
           </button>
         </form>
 
+        <!-- NUEVO: EXTRAER AUDIO Y LETRA DESDE LINK DE VIDEO (YOUTUBE / MP4 / LOCAL) -->
+        <div class="video-extract-card">
+          <div class="section-header-row">
+            <h3>🎬 Convertir Enlace de Video a Audio + Letra (Karaoke)</h3>
+            <div class="helper-status-row">
+              <span id="helperStatusBadge" class="helper-pill offline">
+                ⚪ Auxiliar de Windows apagado
+              </span>
+              <button id="recheckHelperBtn" class="btn btn-small btn-secondary" type="button">
+                🔄 Revisar
+              </button>
+            </div>
+          </div>
+          <p class="helper-text" id="helperStatusHint">
+            Pega un link de <strong>YouTube</strong> (con el Auxiliar de Windows encendido) o un enlace directo <strong>.mp4 / .webm</strong>. También puedes sacar el audio de un video guardado en tu compu o USB.
+          </p>
+          <div class="direct-link-grid">
+            <input id="videoUrlTitleInput" type="text" class="big-input" placeholder="Nombre de la canción (opcional)">
+            <input id="videoUrlInput" type="url" class="big-input" placeholder="https://www.youtube.com/watch?v=... o enlace .mp4">
+            <button id="extractVideoUrlBtn" class="btn btn-accent" type="button">
+              🎵 Extraer Audio y Letra (Antivirus)
+            </button>
+          </div>
+          <div class="button-row-wrap video-local-row">
+            <button id="extractLocalVideoBtn" class="btn btn-secondary" type="button">
+              📁 Sacar Audio de un Video de mi Compu / USB
+            </button>
+            <input id="localVideoFileInput" type="file" accept="video/*,.mp4,.webm,.mov,.m4v,.ogv" class="hidden">
+          </div>
+        </div>
+
         <details class="direct-link-box">
           <summary>🔗 ¿Tienes un enlace directo de canción (.mp3 / .wav)? Pulsa aquí para bajarlo con revisión antivirus</summary>
           <div class="direct-link-grid">
@@ -221,9 +252,14 @@
               rows="6"
               placeholder="Selecciona o pon a sonar una canción para ver o pegar aquí su letra. Se guarda automáticamente sin internet."
             ></textarea>
-            <button id="saveLyricsBtn" class="btn btn-secondary" type="button">
-              💾 Guardar Letra en esta Canción
-            </button>
+            <div class="button-row-wrap">
+              <button id="saveLyricsBtn" class="btn btn-secondary" type="button">
+                💾 Guardar Letra en esta Canción
+              </button>
+              <button id="fetchLyricsAutoBtn" class="btn btn-primary" type="button">
+                🔎 Buscar Letra Automática
+              </button>
+            </div>
           </div>
         </div>
 
@@ -388,6 +424,13 @@
 
           <details class="direct-link-box">
             <summary>🔧 Configuración Avanzada Opcional (Para el Sobrino)</summary>
+            <p class="helper-text">
+              Opcional: dirección del <strong>Auxiliar de Windows</strong> para extraer audio y subtítulos de YouTube (por defecto <code>http://127.0.0.1:47821</code>).
+            </p>
+            <div class="search-bar-row">
+              <input id="localHelperUrlInput" type="url" class="big-input" placeholder="http://127.0.0.1:47821">
+              <button id="saveHelperUrlBtn" class="btn btn-secondary" type="button">Guardar Auxiliar</button>
+            </div>
             <p class="helper-text">
               Opcional: si algún día configuras un verificador externo de hashes SHA-256 con CORS (recibe <code>?sha256=...</code> y responde <code>{"malicious":false}</code>), escribe su dirección aquí.
             </p>

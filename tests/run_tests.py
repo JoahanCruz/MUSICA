@@ -21,6 +21,7 @@ ALL_SUITES = [
     "library-db",
     "usb-transfer",
     "music-sources",
+    "video-lyrics",
     "dsp-engine",
     "updater",
     "app-integration",

@@ -8,6 +8,10 @@ Aplicación musical sencilla, segura y lista para eventos con bocinas y mezclado
 
 - **100% Funcional Sin Internet (Modo Pueblo):** Toda la biblioteca musical guardada, cola de pedidos *"Sigue Después"*, transición suave (Crossfade), Karaoke, Ecualizador, Nivelador Anti-Saturación y Memorias USB funcionan sin señal.
 - **Buscador y Descarga Gratuita Integrada:** Busca canciones dentro de la misma pantalla (sin abrir otros navegadores ni páginas con publicidad) en bibliotecas abiertas como *Internet Archive*, *Audius* y tu propio **Catálogo Familiar (`catalogo-familiar.json`)**, con reintentos automáticos para internet lento.
+- **Extraer Audio y Letra desde Links de Video (YouTube / `.mp4` / Compu o USB):**
+  - Incluye el **Auxiliar local de Windows** (`herramienta-windows/`) que usa `yt-dlp` (+ `ffmpeg`) en `127.0.0.1:47821` para extraer audio y subtítulos desde enlaces de YouTube sin depender de servidores en la nube. Consulta [INSTRUCCIONES_WINDOWS.md](./herramienta-windows/INSTRUCCIONES_WINDOWS.md).
+  - Si un video no trae subtítulos (o para cualquier canción que ya tengas), el botón **🔎 Buscar Letra Automática** consulta **LRCLIB** sin servidor y guarda la letra lista para Karaoke.
+  - También convierte videos directos (`.mp4`, `.webm`, `.mov`) o archivos de video de la computadora/USB a audio limpio pasando siempre por el Escudo Antivirus.
 - **Escudo Antivirus (Offline y Online):**
   - Bloquea ejecutables Windows (`.exe`, `MZ`), accesos directos maliciosos de cibercafé (`.lnk`, `autorun.inf`), dobles extensiones y caracteres invisibles Unicode (`RTLO`).
   - **Limpieza desde la raíz:** Si un MP3 auténtico trae etiquetas contaminadas con scripts o basura binaria pegada al final, recorta todo lo ajeno y reconstruye únicamente los cuadros de audio limpios.

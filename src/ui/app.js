@@ -17,6 +17,17 @@ import {
   buildDirectUrlSongItem,
 } from '../search/music-sources.js';
 import {
+  fetchLyricsFromLrclib,
+} from '../search/lyrics-finder.js';
+import {
+  DEFAULT_LOCAL_HELPER_URL,
+  isVideoPlatformUrl,
+  isDirectVideoUrl,
+  checkLocalHelperHealth,
+  extractSongViaLocalHelper,
+  extractAudioFromVideoBytes,
+} from '../audio/video-to-audio.js';
+import {
   EQ_BANDS,
   createSonideroController,
   createWebAudioGraph,
@@ -30,7 +41,7 @@ import {
   createPwaInstallHelper,
 } from '../pwa/updater.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 
 function formatTime(sec) {
   const s = Math.max(0, Math.floor(Number(sec) || 0));
@@ -76,6 +87,8 @@ async function initSonideroApp() {
   const savedCrossfade = await db.getSetting('crossfadeSec', 3);
   controller.setCrossfadeSec(savedCrossfade);
   let customHashEndpoint = await db.getSetting('customHashEndpoint', '');
+  let localHelperUrl = await db.getSetting('localHelperUrl', DEFAULT_LOCAL_HELPER_URL);
+  let helperState = { online: false, ytDlpAvailable: false, ffmpegAvailable: false };
 
   // Audio y Web Audio Graph (se inicializa al primer gesto del usuario)
   const audioEl = document.getElementById('mainAudioElement');
@@ -697,6 +710,168 @@ async function initSonideroApp() {
     await handleSafeDownload(item);
   });
 
+  // Auxiliar local de Windows + extracción de audio/letra desde videos
+  async function refreshHelperStatus() {
+    const badge = document.getElementById('helperStatusBadge');
+    const hint = document.getElementById('helperStatusHint');
+    helperState = await checkLocalHelperHealth({ helperUrl: localHelperUrl });
+
+    badge.classList.toggle('online', helperState.online && helperState.ytDlpAvailable);
+    badge.classList.toggle('offline', !(helperState.online && helperState.ytDlpAvailable));
+
+    if (helperState.online && helperState.ytDlpAvailable) {
+      badge.textContent = helperState.ffmpegAvailable
+        ? '🟢 Auxiliar de Windows conectado (YouTube MP3 + Letra)'
+        : '🟢 Auxiliar conectado (M4A + Letra — instala FFmpeg para MP3)';
+      hint.textContent = 'Listo: pega un link de YouTube o video público para extraer su audio y letra con revisión antivirus automática.';
+    } else if (helperState.online && !helperState.ytDlpAvailable) {
+      badge.textContent = '🟠 Auxiliar encendido, falta instalar yt-dlp';
+      hint.textContent = 'Abre herramienta-windows/INSTRUCCIONES_WINDOWS.md para instalar yt-dlp y ffmpeg en 1 paso.';
+    } else {
+      badge.textContent = '⚪ Auxiliar de Windows apagado';
+      hint.textContent = 'Para bajar enlaces de YouTube, abre herramienta-windows/iniciar_auxiliar.bat (o usa videos .mp4 directos / de tu compu o USB).';
+    }
+  }
+
+  document.getElementById('recheckHelperBtn').addEventListener('click', async () => {
+    await refreshHelperStatus();
+    showToast(
+      helperState.online ? 'Auxiliar de Windows detectado y listo.' : 'Auxiliar apagado. Abre iniciar_auxiliar.bat en herramienta-windows/.',
+      helperState.online ? 'success' : 'info'
+    );
+  });
+
+  document.getElementById('extractVideoUrlBtn').addEventListener('click', async () => {
+    const rawUrl = document.getElementById('videoUrlInput').value.trim();
+    const customTitle = document.getElementById('videoUrlTitleInput').value.trim();
+    if (!rawUrl) {
+      showToast('Pega primero un enlace de YouTube o de video .mp4.', 'error');
+      return;
+    }
+
+    const progressCard = document.getElementById('downloadProgressCard');
+    const titleEl = document.getElementById('downloadProgressTitle');
+    const fillEl = document.getElementById('downloadProgressFill');
+    const subEl = document.getElementById('downloadProgressSub');
+    const btn = document.getElementById('extractVideoUrlBtn');
+
+    btn.disabled = true;
+    progressCard.classList.remove('hidden');
+    titleEl.textContent = 'Procesando enlace de video...';
+    fillEl.style.width = '10%';
+    subEl.textContent = 'Preparando extracción segura...';
+
+    const onProgress = (p) => {
+      fillEl.style.width = `${p.percent || 30}%`;
+      subEl.textContent = p.phase || 'Procesando...';
+    };
+
+    try {
+      let outcome;
+      if (isDirectVideoUrl(rawUrl)) {
+        onProgress({ phase: 'Descargando video directo...', percent: 20 });
+        const resp = await fetch(rawUrl);
+        if (!resp.ok) throw new Error('DOWNLOAD_FAILED');
+        const buf = new Uint8Array(await resp.arrayBuffer());
+        const fileName = rawUrl.split('?')[0].split('/').pop() || 'video.mp4';
+        outcome = await extractAudioFromVideoBytes({
+          videoBytes: buf,
+          fileName,
+          customTitle,
+          db,
+          blockedHashes,
+          onlineHashChecker: optionalOnlineHashChecker,
+          onProgress,
+        });
+      } else if (isVideoPlatformUrl(rawUrl) || helperState.online) {
+        outcome = await extractSongViaLocalHelper({
+          url: rawUrl,
+          customTitle,
+          helperUrl: localHelperUrl,
+          db,
+          blockedHashes,
+          onlineHashChecker: optionalOnlineHashChecker,
+          decodeValidator: browserDecodeValidator,
+          onProgress,
+        });
+      } else {
+        const item = buildDirectUrlSongItem(rawUrl, customTitle);
+        outcome = await downloadAndVerifySong({
+          item,
+          db,
+          blockedHashes,
+          onlineHashChecker: optionalOnlineHashChecker,
+          decodeValidator: browserDecodeValidator,
+          onProgress,
+        });
+      }
+
+      if (outcome.ok) {
+        fillEl.style.width = '100%';
+        subEl.textContent = outcome.userMessage;
+        showToast(outcome.userMessage, 'success');
+        document.getElementById('videoUrlInput').value = '';
+        document.getElementById('videoUrlTitleInput').value = '';
+        if (outcome.song) {
+          syncLyricsEditorForSong(outcome.song);
+        }
+        await renderLibraryList();
+        await refreshStorageStats();
+      } else {
+        progressCard.classList.add('hidden');
+        showToast(outcome.userMessage, 'error');
+      }
+    } catch {
+      progressCard.classList.add('hidden');
+      showToast('No se pudo descargar ese enlace de video. Verifica tu señal o usa el Auxiliar de Windows.', 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById('extractLocalVideoBtn').addEventListener('click', () => {
+    document.getElementById('localVideoFileInput').click();
+  });
+
+  document.getElementById('localVideoFileInput').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const progressCard = document.getElementById('downloadProgressCard');
+    const titleEl = document.getElementById('downloadProgressTitle');
+    const fillEl = document.getElementById('downloadProgressFill');
+    const subEl = document.getElementById('downloadProgressSub');
+    progressCard.classList.remove('hidden');
+    titleEl.textContent = `Sacando audio de: "${file.name}"`;
+    fillEl.style.width = '20%';
+
+    const videoBytes = new Uint8Array(await file.arrayBuffer());
+    const outcome = await extractAudioFromVideoBytes({
+      videoBytes,
+      fileName: file.name,
+      db,
+      blockedHashes,
+      onlineHashChecker: optionalOnlineHashChecker,
+      onProgress: (p) => {
+        fillEl.style.width = `${p.percent || 50}%`;
+        subEl.textContent = p.phase;
+      },
+    });
+
+    if (outcome.ok) {
+      fillEl.style.width = '100%';
+      subEl.textContent = outcome.userMessage;
+      showToast(outcome.userMessage, 'success');
+      if (outcome.song) syncLyricsEditorForSong(outcome.song);
+      await renderLibraryList();
+      await refreshStorageStats();
+    } else {
+      progressCard.classList.add('hidden');
+      showToast(outcome.userMessage, 'error');
+    }
+  });
+
   // SECCIÓN 3: Karaoke, Letras, Ecualizador y Efectos
   let activeLyricsSongId = null;
 
@@ -737,6 +912,38 @@ async function initSonideroApp() {
     const updated = await db.updateSongMeta(targetId, { lyrics: text });
     syncLyricsEditorForSong(updated);
     showToast('Letra guardada para usar sin internet.', 'success');
+  });
+
+  document.getElementById('fetchLyricsAutoBtn').addEventListener('click', async () => {
+    if (!navigator.onLine) {
+      showToast('Necesitas internet para buscar la letra automática.', 'error');
+      return;
+    }
+    const targetId = activeLyricsSongId || controller.getState().currentSong?.id;
+    if (!targetId) {
+      showToast('Selecciona o pon a sonar una canción primero.', 'error');
+      return;
+    }
+    const song = await db.getSongWithAudio(targetId);
+    if (!song) return;
+
+    const btn = document.getElementById('fetchLyricsAutoBtn');
+    btn.disabled = true;
+    btn.textContent = '🔎 Buscando letra...';
+    try {
+      const found = await fetchLyricsFromLrclib({ title: song.title, artist: song.artist });
+      if (found.ok) {
+        document.getElementById('karaokeLyricsInput').value = found.lyrics;
+        const updated = await db.updateSongMeta(targetId, { lyrics: found.lyrics });
+        syncLyricsEditorForSong(updated);
+        showToast(found.userMessage, 'success');
+      } else {
+        showToast(found.userMessage, 'info');
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🔎 Buscar Letra Automática';
+    }
   });
 
   document.getElementById('openFullscreenLyricsBtn').addEventListener('click', () => {
@@ -1042,6 +1249,14 @@ async function initSonideroApp() {
     }
   });
 
+  document.getElementById('localHelperUrlInput').value = localHelperUrl;
+  document.getElementById('saveHelperUrlBtn').addEventListener('click', async () => {
+    localHelperUrl = document.getElementById('localHelperUrlInput').value.trim() || DEFAULT_LOCAL_HELPER_URL;
+    await db.setSetting('localHelperUrl', localHelperUrl);
+    await refreshHelperStatus();
+    showToast('Dirección del Auxiliar de Windows guardada.', 'success');
+  });
+
   document.getElementById('customHashEndpointInput').value = customHashEndpoint;
   document.getElementById('saveCustomEndpointBtn').addEventListener('click', async () => {
     customHashEndpoint = document.getElementById('customHashEndpointInput').value.trim();
@@ -1119,6 +1334,7 @@ async function initSonideroApp() {
   await renderLibraryList();
   renderQueueList();
   await refreshStorageStats();
+  refreshHelperStatus();
 }
 
 if (typeof document !== 'undefined' && document.getElementById('mainAudioElement')) {

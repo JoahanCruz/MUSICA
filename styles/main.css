@@ -919,3 +919,46 @@ body {
   line-height: 1.6;
   color: #fef08a;
 }
+
+/* EXTRACCIÓN DESDE LINK DE VIDEO / AUXILIAR WINDOWS */
+.video-extract-card {
+  margin-bottom: 16px;
+  padding: 16px 18px;
+  background: rgba(245, 158, 11, 0.08);
+  border: 2px solid rgba(245, 158, 11, 0.5);
+  border-radius: var(--radius-md);
+}
+
+.helper-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.helper-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 0.92rem;
+  font-weight: 700;
+  border: 2px solid transparent;
+}
+
+.helper-pill.online {
+  background: rgba(22, 163, 74, 0.2);
+  border-color: var(--green-bright);
+  color: #bbf7d0;
+}
+
+.helper-pill.offline {
+  background: rgba(100, 116, 139, 0.22);
+  border-color: #94a3b8;
+  color: #e2e8f0;
+}
+
+.video-local-row {
+  margin-top: 12px;
+}
