@@ -21,10 +21,10 @@ function getFileExtension(name) {
 
 export function inferGenreFromText(text) {
   const s = String(text || '').toLowerCase();
-  if (/banda|sinalo|tamborazo|recodo|limon|ms\b|tuba/.test(s)) return 'Banda';
-  if (/norte[ñn]|tigres|acordeon|invasores|cadetes|ramon ayala/.test(s)) return 'Norteño';
-  if (/cumbia|sonora|angeles azules|tropical|sabroso/.test(s)) return 'Cumbia';
-  if (/corrido/.test(s)) return 'Corridos';
+  if (/banda|sinalo|tamborazo|recodo|recoditos|limon|ms\b|tuba|coste[ñn]os|arrolladora|adictiva|trakalosa|jerez|cuisillos|peque[ñn]os musical|machos|julion|nodal/.test(s)) return 'Banda';
+  if (/norte[ñn]|tigres|acordeon|invasores|cadetes|ramon ayala|intocable|pesado|cardenales|huracanes|tucanes|bronco|duelo|pescado/.test(s)) return 'Norteño';
+  if (/cumbia|sonora|angeles azules|tropical|sabroso|ca[ñn]averal|kumbia|margarita|agrupacion|villano|junior klan/.test(s)) return 'Cumbia';
+  if (/corrido|chalino|peso pluma|natanael|ariel camacho|tigrillos/.test(s)) return 'Corridos';
   return 'Otros';
 }
 

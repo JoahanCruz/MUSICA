@@ -37,6 +37,9 @@ import {
   triggerAmbientEffect,
   generateOfflineDemoWavBytes,
   resetCrossfadeGainNode,
+  scheduleFadeOutGainNode,
+  scheduleFadeInGainNode,
+  computeInterSongGapMs,
   computeMediaElementVolume,
 } from '../audio/dsp-engine.js';
 import {
@@ -44,7 +47,15 @@ import {
   createPwaInstallHelper,
 } from '../pwa/updater.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
+
+const SONG_GENRE_OPTIONS = [
+  { value: 'Banda', label: '🎺 Banda' },
+  { value: 'Norteño', label: '🪗 Norteño' },
+  { value: 'Cumbia', label: '💃 Cumbia' },
+  { value: 'Corridos', label: '🤠 Corridos' },
+  { value: 'Otros', label: '🎵 Otros' },
+];
 
 function formatStorageSize(bytes) {
   const b = Number(bytes) || 0;
@@ -108,6 +119,7 @@ async function initSonideroApp() {
   let audioGraph = null;
   let currentObjectUrl = null;
   let crossfadingOut = false;
+  let transitionToken = 0;
   let libraryGenreFilter = 'Todas';
   let pendingPartyConfirmSong = null;
   let fsLyricsFontRem = 2.0;
@@ -247,13 +259,14 @@ async function initSonideroApp() {
   });
 
   // Reproducción de una canción desde IndexedDB
-  async function loadAndPlaySongRecord(songMeta) {
+  async function loadAndPlaySongRecord(songMeta, options = {}) {
+    const { fadeInSec = 0 } = options;
     const full = await db.getSongWithAudio(songMeta.id);
     if (!full || !full.audioBlob) {
       showToast('No se encontró el audio guardado de esta canción; pasando a la siguiente.', 'error');
       const nextFallback = controller.advanceQueue();
       if (nextFallback) {
-        await loadAndPlaySongRecord(nextFallback);
+        await loadAndPlaySongRecord(nextFallback, { fadeInSec });
       } else {
         controller.setPlayingState(false);
         renderLibraryList();
@@ -268,7 +281,13 @@ async function initSonideroApp() {
     }
     currentObjectUrl = URL.createObjectURL(full.audioBlob);
     audioEl.src = currentObjectUrl;
-    resetCrossfadeState();
+
+    if (fadeInSec > 0 && audioGraph && audioCtx) {
+      crossfadingOut = false;
+      scheduleFadeInGainNode(audioGraph.crossfadeGain, audioCtx.currentTime, fadeInSec);
+    } else {
+      resetCrossfadeState();
+    }
 
     try {
       await audioEl.play();
@@ -301,6 +320,7 @@ async function initSonideroApp() {
       return;
     }
     if (decision.action === 'playing') {
+      transitionToken += 1;
       await loadAndPlaySongRecord(songMeta);
     }
   }
@@ -356,19 +376,37 @@ async function initSonideroApp() {
     ) {
       crossfadingOut = true;
       if (audioGraph && audioCtx) {
-        audioGraph.crossfadeGain.gain.setTargetAtTime(0.05, audioCtx.currentTime, st.crossfadeSec / 3);
+        scheduleFadeOutGainNode(audioGraph.crossfadeGain, audioCtx.currentTime, Math.max(0.3, dur - cur));
       }
     }
   });
 
   audioEl.addEventListener('ended', async () => {
-    const nextSong = controller.advanceQueue();
-    if (nextSong) {
-      await loadAndPlaySongRecord(nextSong);
-    } else {
+    const st = controller.getState();
+    if (st.queue.length === 0) {
+      controller.advanceQueue();
       controller.setPlayingState(false);
       updater.onPlaybackStopped();
       renderLibraryList();
+      return;
+    }
+
+    const myToken = ++transitionToken;
+    const cf = st.crossfadeSec;
+    if (cf > 0) {
+      const gapMs = computeInterSongGapMs(cf);
+      document.getElementById('playingStatusBadge').textContent = '⏳ ENTRANDO SIGUIENTE...';
+      await new Promise((r) => setTimeout(r, gapMs));
+      if (myToken !== transitionToken) return;
+      const nextSong = controller.advanceQueue();
+      if (nextSong) {
+        await loadAndPlaySongRecord(nextSong, { fadeInSec: Math.min(3.0, cf * 0.65) });
+      }
+    } else {
+      const nextSong = controller.advanceQueue();
+      if (nextSong) {
+        await loadAndPlaySongRecord(nextSong, { fadeInSec: 0 });
+      }
     }
   });
 
@@ -396,22 +434,45 @@ async function initSonideroApp() {
       return;
     }
     if (audioEl.paused) {
+      transitionToken += 1;
       await audioEl.play();
     } else {
+      transitionToken += 1;
       audioEl.pause();
     }
   });
 
   document.getElementById('nextTrackBtn').addEventListener('click', async () => {
-    const nextSong = controller.advanceQueue();
-    if (nextSong) {
-      await loadAndPlaySongRecord(nextSong);
-    } else {
+    const st = controller.getState();
+    if (st.queue.length === 0) {
       showToast('No hay más canciones en la cola "Sigue Después".');
+      return;
+    }
+
+    const myToken = ++transitionToken;
+    const cf = st.crossfadeSec;
+    if (!audioEl.paused && cf > 0 && audioGraph && audioCtx) {
+      document.getElementById('playingStatusBadge').textContent = '⏳ CAMBIANDO SUAVE...';
+      scheduleFadeOutGainNode(audioGraph.crossfadeGain, audioCtx.currentTime, 0.9);
+      await new Promise((r) => setTimeout(r, 950));
+      if (myToken !== transitionToken) return;
+      audioEl.pause();
+      await new Promise((r) => setTimeout(r, 300));
+      if (myToken !== transitionToken) return;
+      const nextSong = controller.advanceQueue();
+      if (nextSong) {
+        await loadAndPlaySongRecord(nextSong, { fadeInSec: 1.1 });
+      }
+    } else {
+      const nextSong = controller.advanceQueue();
+      if (nextSong) {
+        await loadAndPlaySongRecord(nextSong, { fadeInSec: 0 });
+      }
     }
   });
 
   document.getElementById('prevTrackBtn').addEventListener('click', async () => {
+    transitionToken += 1;
     if (audioEl.currentTime > 4) {
       audioEl.currentTime = 0;
       resetCrossfadeState();
@@ -487,6 +548,11 @@ async function initSonideroApp() {
           <button class="btn btn-success btn-small act-play" type="button">▶ Tocar Ahora</button>
           <button class="btn btn-primary btn-small act-next" type="button">➕ Poner Siguiente</button>
           <button class="btn btn-secondary btn-small act-queue-end" type="button">📋 Al Final</button>
+          <select class="genre-select act-genre-select" aria-label="Clasificar género">
+            ${SONG_GENRE_OPTIONS.map((opt) =>
+              `<option value="${escapeHtml(opt.value)}" ${song.genre === opt.value ? 'selected' : ''}>${escapeHtml(opt.label)}</option>`
+            ).join('')}
+          </select>
           <button class="btn btn-secondary btn-small act-fav" type="button" title="Marcar favorita">${song.favorite ? '💛' : '⭐'}</button>
           <button class="btn btn-secondary btn-small act-lyrics" type="button">🎤 Letra</button>
           <button class="btn btn-danger btn-small act-delete" type="button" title="Borrar canción">🗑️</button>
@@ -508,6 +574,14 @@ async function initSonideroApp() {
       card.querySelector('.act-queue-end').addEventListener('click', () => {
         controller.enqueueEnd(song);
         showToast(`"${song.title}" agregada al final de la cola.`);
+        renderQueueList();
+      });
+      card.querySelector('.act-genre-select').addEventListener('change', async (e) => {
+        const newGenre = e.target.value;
+        await db.updateSongMeta(song.id, { genre: newGenre });
+        controller.updateSongGenre(song.id, newGenre);
+        showToast(`"${song.title}" clasificada en ${newGenre}.`, 'success');
+        await renderLibraryList();
         renderQueueList();
       });
       card.querySelector('.act-fav').addEventListener('click', async () => {

@@ -65,6 +65,16 @@ test('index.html inicia sin errores en el navegador, crea pista de prueba offlin
     const cards = doc.querySelectorAll('#songListContainer .song-card');
     assert.ok(cards.length >= 1, 'Debe aparecer al menos 1 tarjeta de canción tras crear la pista de prueba');
 
+    // Clasificar la canción usando el menú desplegable a Cumbia y filtrar por Cumbia
+    const genreSelect = doc.querySelector('#songListContainer .song-card .act-genre-select');
+    assert.ok(genreSelect, 'Debe existir el selector desplegable .act-genre-select en cada canción');
+    genreSelect.value = 'Cumbia';
+    genreSelect.dispatchEvent(new iframe.contentWindow.Event('change'));
+    await new Promise((r) => setTimeout(r, 300));
+    doc.querySelector('#libraryGenrePills [data-genre="Cumbia"]').click();
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(doc.querySelectorAll('#songListContainer .song-card').length, 1, 'La canción reclasificada debe aparecer en el filtro Cumbia');
+
     // Cambiar a pestaña Ayuda y ejecutar autoprueba del Escudo Antivirus
     doc.querySelector('[data-tab="tab-help"]').click();
     doc.getElementById('testAntivirusBtn').click();

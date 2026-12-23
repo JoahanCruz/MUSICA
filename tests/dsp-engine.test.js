@@ -6,6 +6,9 @@ import {
   createSonideroController,
   generateOfflineDemoWavBytes,
   resetCrossfadeGainNode,
+  scheduleFadeOutGainNode,
+  scheduleFadeInGainNode,
+  computeInterSongGapMs,
   computeMediaElementVolume,
 } from '../src/audio/dsp-engine.js';
 import { detectAudioFormat, scanAndSanitizeAudio } from '../src/security/scanner.js';
@@ -112,4 +115,41 @@ test('resetCrossfadeGainNode cancela rampas previas al 5% y computeMediaElementV
 
   assert.equal(computeMediaElementVolume(0.5, true), 1.0);
   assert.equal(computeMediaElementVolume(0.5, false), 0.5);
+});
+
+test('scheduleFadeOutGainNode, scheduleFadeInGainNode, computeInterSongGapMs y updateSongGenre gestionan transiciones suaves y clasificación', () => {
+  const outCalls = [];
+  const fakeOutNode = {
+    gain: {
+      value: 1.0,
+      cancelScheduledValues: (t) => outCalls.push(['cancel', t]),
+      setValueAtTime: (v, t) => outCalls.push(['set', v, t]),
+      linearRampToValueAtTime: (v, t) => outCalls.push(['ramp', v, t]),
+    },
+  };
+  scheduleFadeOutGainNode(fakeOutNode, 10, 3);
+  assert.deepEqual(outCalls, [['cancel', 10], ['set', 1.0, 10], ['ramp', 0.0001, 13]]);
+
+  const inCalls = [];
+  const fakeInNode = {
+    gain: {
+      value: 0.0001,
+      cancelScheduledValues: (t) => inCalls.push(['cancel', t]),
+      setValueAtTime: (v, t) => inCalls.push(['set', v, t]),
+      linearRampToValueAtTime: (v, t) => inCalls.push(['ramp', v, t]),
+    },
+  };
+  scheduleFadeInGainNode(fakeInNode, 20, 2);
+  assert.deepEqual(inCalls, [['cancel', 20], ['set', 0.0001, 20], ['ramp', 1.0, 22]]);
+
+  assert.equal(computeInterSongGapMs(0), 0);
+  assert.equal(computeInterSongGapMs(3), 900);
+  assert.equal(computeInterSongGapMs(6), 1400);
+
+  const ctrl = createSonideroController();
+  ctrl.requestPlayTrack({ id: '1', title: 'Prueba', genre: 'Banda' }, 0);
+  ctrl.enqueueEnd({ id: '1', title: 'Prueba Copia', genre: 'Banda' });
+  ctrl.updateSongGenre('1', 'Cumbia');
+  assert.equal(ctrl.getState().currentSong.genre, 'Cumbia');
+  assert.equal(ctrl.getState().queue[0].genre, 'Cumbia');
 });

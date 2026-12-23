@@ -178,6 +178,29 @@ export function createSonideroController(options = {}) {
     }
   }
 
+  function updateSongGenre(songId, genre) {
+    let changed = false;
+    if (state.currentSong && state.currentSong.id === songId) {
+      state.currentSong = { ...state.currentSong, genre };
+      changed = true;
+    }
+    state.queue = state.queue.map((item) => {
+      if (item.id === songId) {
+        changed = true;
+        return { ...item, genre };
+      }
+      return item;
+    });
+    state.history = state.history.map((item) => {
+      if (item.id === songId) {
+        changed = true;
+        return { ...item, genre };
+      }
+      return item;
+    });
+    if (changed) emit();
+  }
+
   function clearQueue() {
     state.queue.length = 0;
     emit();
@@ -283,6 +306,7 @@ export function createSonideroController(options = {}) {
     enqueueEnd,
     removeFromQueue,
     removeSongIdFromQueue,
+    updateSongGenre,
     clearQueue,
     advanceQueue,
     playPreviousFromHistory,
@@ -541,6 +565,32 @@ export function resetCrossfadeGainNode(crossfadeGainNode, currentTime = 0) {
   if (!crossfadeGainNode?.gain) return;
   crossfadeGainNode.gain.cancelScheduledValues?.(currentTime);
   crossfadeGainNode.gain.setValueAtTime?.(1.0, currentTime);
+}
+
+export function scheduleFadeOutGainNode(crossfadeGainNode, currentTime = 0, durationSec = 3) {
+  if (!crossfadeGainNode?.gain) return;
+  const startVal = Number.isFinite(crossfadeGainNode.gain.value) ? crossfadeGainNode.gain.value : 1.0;
+  crossfadeGainNode.gain.cancelScheduledValues?.(currentTime);
+  crossfadeGainNode.gain.setValueAtTime?.(Math.max(0.001, startVal), currentTime);
+  crossfadeGainNode.gain.linearRampToValueAtTime?.(0.0001, currentTime + Math.max(0.05, durationSec));
+}
+
+export function scheduleFadeInGainNode(crossfadeGainNode, currentTime = 0, durationSec = 2) {
+  if (!crossfadeGainNode?.gain) return;
+  if (durationSec <= 0) {
+    resetCrossfadeGainNode(crossfadeGainNode, currentTime);
+    return;
+  }
+  crossfadeGainNode.gain.cancelScheduledValues?.(currentTime);
+  crossfadeGainNode.gain.setValueAtTime?.(0.0001, currentTime);
+  crossfadeGainNode.gain.linearRampToValueAtTime?.(1.0, currentTime + durationSec);
+}
+
+export function computeInterSongGapMs(crossfadeSec = 0) {
+  const sec = Number(crossfadeSec) || 0;
+  if (sec <= 0) return 0;
+  if (sec <= 3) return 900;
+  return 1400;
 }
 
 export function computeMediaElementVolume(masterVolume, hasWebAudioGraph) {
