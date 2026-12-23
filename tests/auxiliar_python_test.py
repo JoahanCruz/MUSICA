@@ -48,6 +48,25 @@ dicen que nací en El Roble
         lyrics = mod.vtt_to_plain_lyrics(sample_vtt)
         self.assertEqual(lyrics, "Desde Navolato vengo\ndicen que nací en El Roble")
 
+    def test_vtt_to_lrc_preserves_cue_timestamps_and_deduplicates_rolling_captions(self):
+        mod = load_helper_module()
+        sample_vtt = """WEBVTT
+Kind: captions
+Language: es
+
+00:00:24.500 --> 00:00:28.000 align:start position:0%
+Desde <00:00:25.000><c>Navolato</c> vengo
+
+00:00:28.000 --> 00:00:31.000
+Desde Navolato vengo
+dicen que nací en El Roble
+
+00:00:31.000 --> 00:00:34.000
+dicen que nací en El Roble
+"""
+        lrc = mod.vtt_to_lrc(sample_vtt)
+        self.assertEqual(lrc, "[00:24.50] Desde Navolato vengo\n[00:28.00] dicen que nací en El Roble")
+
     def test_health_and_cors_private_network_headers(self):
         mod = load_helper_module()
         server = mod.create_server(host="127.0.0.1", port=0)
@@ -129,6 +148,7 @@ dicen que nací en El Roble
             self.assertEqual(res["format"], "mp3")
             self.assertEqual(res["durationSec"], 210)
             self.assertEqual(res["lyrics"], "Sonando El Ahuate")
+            self.assertEqual(res["lyricsLrc"], "[00:01.00] Sonando El Ahuate")
             self.assertTrue(len(res["audioBase64"]) > 0)
         finally:
             mod.find_binaries = orig_find

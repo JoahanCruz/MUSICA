@@ -1,14 +1,14 @@
 {
-  "name": "Música Tío - Consola Sonidero",
-  "short_name": "Música Tío",
-  "description": "Reproductor sonidero offline y online con descarga segura antivirus, memorias USB, karaoke para banda y ecualizador.",
+  "name": "Junior Sound",
+  "short_name": "Junior Sound",
+  "description": "Consola musical moderna offline y online con descarga segura antivirus, memorias USB, karaoke sincronizado para banda y ecualizador.",
   "lang": "es-MX",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0d1117",
-  "theme_color": "#f59e0b",
+  "background_color": "#070b14",
+  "theme_color": "#06b6d4",
   "categories": ["music", "entertainment", "utilities"],
   "icons": [
     {

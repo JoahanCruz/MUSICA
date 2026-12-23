@@ -1,10 +1,10 @@
 @echo off
 chcp 65001 >nul
-title Instalador Completo - Auxiliar de Musica Tio
+title Instalador Completo - Auxiliar de Junior Sound
 cd /d "%~dp0"
 
 echo ====================================================================
-echo   INSTALADOR COMPLETO - AUXILIAR DE MUSICA TIO (WINDOWS)
+echo   INSTALADOR COMPLETO - AUXILIAR DE JUNIOR SOUND (WINDOWS)
 echo ====================================================================
 echo.
 echo Este instalador preparara automaticamente la computadora con todo
@@ -92,7 +92,7 @@ echo   [OK] Inicio automatico silencioso configurado
 echo.
 echo Si acabas de instalar Python por primera vez, REINICIA la computadora
 echo una vez para que Windows active todo automaticamente.
-echo Despues abre Musica Tio -> Descargar Musica y veras el aviso verde:
+echo Despues abre Junior Sound -> Descargar Musica y veras el aviso verde:
 echo   "Auxiliar de Windows conectado (YouTube MP3 + Letra)"
 echo.
 pause

@@ -11,7 +11,6 @@ import {
   exportSongsViaBrowserDownload,
 } from '../usb/usb-transfer.js';
 import {
-  QUICK_GENRE_PRESETS,
   searchAllSources,
   downloadAndVerifySong,
   buildDirectUrlSongItem,
@@ -45,7 +44,7 @@ import {
   createPwaInstallHelper,
 } from '../pwa/updater.js';
 
-const APP_VERSION = '1.2.3';
+const APP_VERSION = '1.3.0';
 
 function formatStorageSize(bytes) {
   const b = Number(bytes) || 0;
@@ -617,11 +616,6 @@ async function initSonideroApp() {
   });
 
   // SECCIÓN 2: Búsqueda y descarga segura online
-  const presetsBox = document.getElementById('quickPresetsContainer');
-  presetsBox.innerHTML = QUICK_GENRE_PRESETS.map((p) =>
-    `<button class="pill-btn" data-q="${escapeHtml(p.query)}" type="button">${escapeHtml(p.label)}</button>`
-  ).join('');
-
   async function executeOnlineSearch(queryText) {
     const resultsBox = document.getElementById('onlineResultsContainer');
     resultsBox.innerHTML = `<div class="empty-box">🔍 Buscando canciones gratuitas, espera un momento...</div>`;
@@ -698,16 +692,6 @@ async function initSonideroApp() {
       showToast(outcome.userMessage, 'error');
     }
   }
-
-  presetsBox.querySelectorAll('.pill-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const q = btn.dataset.q;
-      if (q !== '__FAMILIA__') {
-        document.getElementById('onlineSearchInput').value = q;
-      }
-      executeOnlineSearch(q);
-    });
-  });
 
   document.getElementById('onlineSearchForm').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -910,10 +894,34 @@ async function initSonideroApp() {
   let activeLyricsSongId = null;
   let activeLyricsLrc = '';
   let activeLyricsDurationSec = 0;
+  let activeLyricsOffsetSec = 0;
   let parsedKaraokeLines = [];
   let parsedKaraokeMode = 'none';
   let lastHighlightedLineIdx = -2;
   let fsAutoScrollEnabled = true;
+
+  function renderOffsetReadout() {
+    const el = document.getElementById('fsOffsetResetBtn');
+    if (!el) return;
+    const rounded = Math.round(activeLyricsOffsetSec * 10) / 10;
+    const sign = rounded > 0 ? '+' : '';
+    el.textContent = `⏱️ ${sign}${rounded.toFixed(1)}s`;
+    el.classList.toggle('sync-offset-modified', rounded !== 0);
+  }
+
+  async function adjustLyricsOffset(deltaSec, reset = false) {
+    activeLyricsOffsetSec = reset
+      ? 0
+      : Math.max(-30, Math.min(30, Math.round((activeLyricsOffsetSec + deltaSec) * 10) / 10));
+    renderOffsetReadout();
+    lastHighlightedLineIdx = -2;
+    updateLiveKaraokeHighlight(audioEl.currentTime || 0);
+
+    const targetId = activeLyricsSongId || controller.getState().currentSong?.id;
+    if (targetId) {
+      await db.updateSongMeta(targetId, { lyricsOffsetSec: activeLyricsOffsetSec });
+    }
+  }
 
   function renderKaraokeFullscreenLines(rawPlainText, rawLrcText, durationSec) {
     const contentEl = document.getElementById('fsLyricsContent');
@@ -952,7 +960,7 @@ async function initSonideroApp() {
       row.addEventListener('click', () => {
         const t = Number(row.dataset.time);
         if (Number.isFinite(t) && audioEl.src) {
-          audioEl.currentTime = Math.max(0, t);
+          audioEl.currentTime = Math.max(0, t - activeLyricsOffsetSec);
           resetCrossfadeState();
           updateLiveKaraokeHighlight(audioEl.currentTime);
         }
@@ -967,7 +975,7 @@ async function initSonideroApp() {
     const modalOpen = !document.getElementById('fullscreenLyricsModal').classList.contains('hidden');
     if (!modalOpen) return;
 
-    const activeIdx = findActiveLyricIndex(parsedKaraokeLines, currentTimeSec);
+    const activeIdx = findActiveLyricIndex(parsedKaraokeLines, currentTimeSec, activeLyricsOffsetSec);
     if (activeIdx === lastHighlightedLineIdx) return;
     lastHighlightedLineIdx = activeIdx;
 
@@ -987,6 +995,8 @@ async function initSonideroApp() {
     activeLyricsSongId = song?.id || null;
     activeLyricsLrc = song?.lyricsLrc || '';
     activeLyricsDurationSec = Number(song?.durationSec) || 0;
+    activeLyricsOffsetSec = Number(song?.lyricsOffsetSec) || 0;
+    renderOffsetReadout();
     document.getElementById('lyricsSongHeading').textContent = song
       ? `📺 Letra: ${song.title}`
       : '📺 Letra para Cantar';
@@ -1063,8 +1073,21 @@ async function initSonideroApp() {
     const realDur = Number.isFinite(audioEl.duration) && audioEl.duration > 0
       ? audioEl.duration
       : activeLyricsDurationSec;
+    renderOffsetReadout();
     document.getElementById('fullscreenLyricsModal').classList.remove('hidden');
     renderKaraokeFullscreenLines(currentText, activeLyricsLrc, realDur);
+  });
+
+  document.getElementById('fsDelayLyricsBtn').addEventListener('click', () => {
+    adjustLyricsOffset(-0.5);
+  });
+
+  document.getElementById('fsAdvanceLyricsBtn').addEventListener('click', () => {
+    adjustLyricsOffset(0.5);
+  });
+
+  document.getElementById('fsOffsetResetBtn').addEventListener('click', () => {
+    adjustLyricsOffset(0, true);
   });
 
   document.getElementById('fsAutoScrollToggleBtn').addEventListener('click', () => {

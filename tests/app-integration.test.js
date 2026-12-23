@@ -23,6 +23,11 @@ test('index.html, manifest.webmanifest y sw.js usan rutas relativas para GitHub 
   for (const label of ['Mi Música', 'Descargar Música', 'Karaoke y Ecualizador', 'Memoria USB', 'Hablar']) {
     assert.ok(html.includes(label), `Falta etiqueta clave en UI: ${label}`);
   }
+
+  assert.ok(html.includes('Junior Sound'), 'index.html debe mostrar la marca Junior Sound');
+  assert.equal(manifest.short_name, 'Junior Sound', 'manifest.short_name debe ser Junior Sound');
+  assert.ok(!html.includes('quickPresetsContainer'), 'No debe existir quickPresetsContainer');
+  assert.ok(!html.includes('Búsqueda rápida con 1 clic'), 'No debe mostrarse Búsqueda rápida con 1 clic');
 });
 
 test('index.html inicia sin errores en el navegador, crea pista de prueba offline, ejecuta autoprueba antivirus y alterna Karaoke/EQ', async () => {
@@ -67,12 +72,18 @@ test('index.html inicia sin errores en el navegador, crea pista de prueba offlin
     const avOut = doc.getElementById('securitySelfTestOutput').textContent;
     assert.match(avOut, /Escudo funcionando al 100%/);
 
-    // Cambiar a pestaña Karaoke y Ecualizador y verificar encendido
+    // Cambiar a pestaña Karaoke y Ecualizador y verificar encendido + modal con controles de ajuste de tiempo
     doc.querySelector('[data-tab="tab-karaoke-eq"]').click();
     const eqBtn = doc.getElementById('eqMainToggleBtn');
     assert.match(eqBtn.textContent, /APAGADO/);
     eqBtn.click();
     assert.match(eqBtn.textContent, /ENCENDIDO/);
+
+    assert.ok(doc.getElementById('fsDelayLyricsBtn'), 'Debe existir #fsDelayLyricsBtn');
+    assert.ok(doc.getElementById('fsAdvanceLyricsBtn'), 'Debe existir #fsAdvanceLyricsBtn');
+    doc.getElementById('openFullscreenLyricsBtn').click();
+    assert.ok(!doc.getElementById('fullscreenLyricsModal').classList.contains('hidden'), 'El modal de Karaoke debe abrirse');
+    assert.equal(runtimeErrors.length, 0, `Errores JS al abrir Karaoke: ${runtimeErrors.join('; ')}`);
   } finally {
     iframe.remove();
   }

@@ -192,18 +192,25 @@ export async function extractSongViaLocalHelper({
   }
 
   let lyrics = String(helperData.lyrics || '').trim();
-  let lyricsLrc = '';
-  let lyricsNote = lyrics ? 'con letra del video' : '';
+  let lyricsLrc = String(helperData.lyricsLrc || '').trim();
+  let lyricsNote = lyricsLrc
+    ? 'con letra sincronizada del video'
+    : (lyrics ? 'con letra del video' : '');
 
-  if (!lyrics) {
+  if (!lyricsLrc) {
     if (typeof onProgress === 'function') {
-      onProgress({ phase: 'Buscando la letra automática para Karaoke...', percent: 88 });
+      onProgress({ phase: 'Buscando la letra sincronizada para Karaoke...', percent: 88 });
     }
     const foundLyrics = await fetchLyricsFromLrclib({ title, artist, fetchImpl });
     if (foundLyrics.ok) {
-      lyrics = foundLyrics.lyrics;
-      lyricsLrc = foundLyrics.syncedLyrics || '';
-      lyricsNote = lyricsLrc ? 'con letra sincronizada' : 'con letra encontrada automáticamente';
+      if (foundLyrics.syncedLyrics) {
+        lyricsLrc = foundLyrics.syncedLyrics;
+        lyrics = foundLyrics.lyrics;
+        lyricsNote = 'con letra sincronizada';
+      } else if (!lyrics) {
+        lyrics = foundLyrics.lyrics;
+        lyricsNote = 'con letra encontrada automáticamente';
+      }
     }
   }
 

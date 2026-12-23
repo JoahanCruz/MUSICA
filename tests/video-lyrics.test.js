@@ -132,7 +132,31 @@ test('extrae audio y letra mediante el Auxiliar de Windows, usa LRCLIB si faltan
   assert.equal(res.song.lyrics, 'Arriba Sinaloa señores\ncon la tambora sonando');
   assert.equal((await db.listSongs()).length, 1);
 
-  // 3) Si el auxiliar devolviera un ejecutable MZ disfrazado de MP3, el Escudo Antivirus lo bloquea
+  // 3) Si /extract devuelve subtítulos con tiempos (lyricsLrc), se preservan tal cual en IndexedDB
+  const lrcRes = await extractSongViaLocalHelper({
+    url: 'https://www.youtube.com/watch?v=sync7777',
+    helperUrl: 'http://127.0.0.1:47821',
+    db,
+    fetchImpl: async (u) => {
+      if (String(u).includes('/extract')) {
+        return new Response(JSON.stringify({
+          ok: true,
+          title: 'El Ahuate Sync',
+          artist: 'Banda Los Costeños',
+          format: 'mp3',
+          durationSec: 210,
+          lyrics: 'Sonando',
+          lyricsLrc: '[00:19.50] Sonando',
+          audioBase64: bytesToBase64(makeValidMp3().map((b, i) => (i === 10 ? 0x44 : b))),
+        }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+  assert.equal(lrcRes.ok, true);
+  assert.equal(lrcRes.song.lyricsLrc, '[00:19.50] Sonando');
+
+  // 4) Si el auxiliar devolviera un ejecutable MZ disfrazado de MP3, el Escudo Antivirus lo bloquea
   const fakeVirus = new Uint8Array([0x4d, 0x5a, 0x90, 0x00, ...new Array(60).fill(0x41)]);
   const blockedRes = await extractSongViaLocalHelper({
     url: 'https://www.youtube.com/watch?v=bad99999',
@@ -148,5 +172,5 @@ test('extrae audio y letra mediante el Auxiliar de Windows, usa LRCLIB si faltan
   });
   assert.equal(blockedRes.ok, false);
   assert.equal(blockedRes.status, 'blocked');
-  assert.equal((await db.listSongs()).length, 1);
+  assert.equal((await db.listSongs()).length, 2);
 });

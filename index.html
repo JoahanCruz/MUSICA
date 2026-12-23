@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#f59e0b">
-  <meta name="description" content="Consola musical fácil de usar para eventos con sonido y mezcladora. Funciona sin internet y con internet, incluye antivirus de canciones, USB, karaoke para banda y ecualizador.">
-  <title>Música Tío — Consola Sonidero</title>
+  <meta name="theme-color" content="#06b6d4">
+  <meta name="description" content="Junior Sound: consola musical moderna para eventos con sonido y mezcladora. Funciona sin internet y con internet, incluye antivirus de canciones, USB, karaoke sincronizado para banda y ecualizador.">
+  <title>Junior Sound — Consola Musical</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="./assets/icon-192.svg">
   <link rel="apple-touch-icon" href="./assets/icon-192.svg">
@@ -15,10 +15,10 @@
   <!-- CABECERA SUPERIOR -->
   <header class="top-header">
     <div class="brand-area">
-      <img src="./assets/icon-192.svg" alt="Icono Música Tío" class="brand-logo">
+      <img src="./assets/icon-192.svg" alt="Icono Junior Sound" class="brand-logo">
       <div>
-        <h1 class="brand-title">Música Tío</h1>
-        <p class="brand-subtitle">Consola Sonidero Fácil y Segura</p>
+        <h1 class="brand-title">Junior Sound</h1>
+        <p class="brand-subtitle">Consola Musical Moderna y Segura</p>
       </div>
     </div>
 
@@ -140,11 +140,6 @@
           Busca aquí mismo sin abrir otras páginas ni anuncios. Cada canción se revisa contra virus antes de guardarse.
         </p>
 
-        <div class="quick-presets-block">
-          <span class="field-label">Búsqueda rápida con 1 clic:</span>
-          <div id="quickPresetsContainer" class="genre-pills"></div>
-        </div>
-
         <form id="onlineSearchForm" class="search-bar-row">
           <input
             id="onlineSearchInput"
@@ -210,7 +205,7 @@
 
         <div id="onlineResultsContainer" class="song-list">
           <div class="empty-box">
-            Pulsa uno de los botones rápidos de arriba (como <strong>⭐ Enviadas por la Familia</strong> o <strong>🎺 Banda Sinaloense</strong>) o escribe lo que quieres buscar.
+            Escribe el nombre de la canción, artista o género que buscas arriba y pulsa <strong>🔍 Buscar Canciones</strong>, o pega un enlace de video para extraer su audio y letra.
           </div>
         </div>
       </div>
@@ -504,12 +499,17 @@
   <!-- MODAL DE PANTALLA GIGANTE DE LETRAS KARAOKE -->
   <div id="fullscreenLyricsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fsLyricsTitle">
     <div class="modal-card modal-fullscreen">
-      <div class="section-header-row">
+      <div class="section-header-row fs-header-row">
         <div>
           <h2 id="fsLyricsTitle">🎤 Karaoke — Letra en Grande</h2>
           <span id="fsLyricsSyncBadge" class="mini-badge">Avance automático listo</span>
         </div>
-        <div class="button-row-wrap">
+        <div class="button-row-wrap fs-controls-wrap">
+          <div class="sync-offset-group" role="group" aria-label="Ajustar sincronización de letra">
+            <button id="fsDelayLyricsBtn" class="btn btn-secondary btn-small" type="button" title="Si la letra sale antes que la voz">⏪ Atrasar Letra (-0.5s)</button>
+            <button id="fsOffsetResetBtn" class="btn btn-secondary btn-small sync-offset-readout" type="button" title="Volver a 0.0s">⏱️ 0.0s</button>
+            <button id="fsAdvanceLyricsBtn" class="btn btn-secondary btn-small" type="button" title="Si la letra sale después que la voz">⏩ Adelantar Letra (+0.5s)</button>
+          </div>
           <button id="fsAutoScrollToggleBtn" class="btn btn-success btn-small" type="button">🔄 Avance Automático: SÍ</button>
           <button id="fsFontSmallerBtn" class="btn btn-secondary btn-small" type="button">A- Letra</button>
           <button id="fsFontBiggerBtn" class="btn btn-secondary btn-small" type="button">A+ Más Grande</button>

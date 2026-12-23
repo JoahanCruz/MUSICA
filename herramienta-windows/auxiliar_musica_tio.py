@@ -118,6 +118,70 @@ def vtt_to_plain_lyrics(vtt_text):
     return "\n".join(cleaned)
 
 
+def _parse_vtt_timestamp_to_sec(ts_str):
+    s = str(ts_str or "").strip().replace(",", ".")
+    parts = s.split(":")
+    try:
+        if len(parts) == 3:
+            return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
+        if len(parts) == 2:
+            return int(parts[0]) * 60 + float(parts[1])
+    except ValueError:
+        return None
+    return None
+
+
+def _format_lrc_timestamp(sec):
+    total_cs = max(0, int(round(float(sec) * 100)))
+    minutes = total_cs // 6000
+    seconds = (total_cs % 6000) // 100
+    centis = total_cs % 100
+    return f"[{minutes:02d}:{seconds:02d}.{centis:02d}]"
+
+
+def vtt_to_lrc(vtt_text):
+    if not vtt_text:
+        return ""
+
+    raw_lines = str(vtt_text).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    entries = []
+    seen_texts = []
+    current_start_sec = None
+
+    for raw in raw_lines:
+        line = raw.strip()
+        if not line:
+            continue
+        upper = line.upper()
+        if (
+            upper.startswith("WEBVTT")
+            or upper.startswith("KIND:")
+            or upper.startswith("LANGUAGE:")
+            or upper.startswith("NOTE")
+            or upper.startswith("STYLE")
+        ):
+            continue
+        if "-->" in line:
+            start_token = line.split("-->", 1)[0].strip().split()[0]
+            current_start_sec = _parse_vtt_timestamp_to_sec(start_token)
+            continue
+        if re.fullmatch(r"\d+", line):
+            continue
+
+        line = re.sub(r"<[^>]+>", "", line)
+        line = html.unescape(line)
+        line = re.sub(r"\s+", " ", line).strip()
+        if not line or current_start_sec is None:
+            continue
+
+        if seen_texts and seen_texts[-1].lower() == line.lower():
+            continue
+        seen_texts.append(line)
+        entries.append(f"{_format_lrc_timestamp(current_start_sec)} {line}")
+
+    return "\n".join(entries)
+
+
 def safe_print(*args, **kwargs):
     try:
         print(*args, **kwargs)
@@ -305,16 +369,20 @@ def extract_video_audio_and_lyrics(url):
 
         # Subtítulos / letra si el video la incluía
         lyrics = ""
+        lyrics_lrc = ""
         lyrics_source = ""
         sub_path = _pick_best_subtitle_file(temp_dir)
         if sub_path:
             try:
                 with open(sub_path, "r", encoding="utf-8", errors="replace") as sf:
-                    lyrics = vtt_to_plain_lyrics(sf.read())
+                    raw_vtt = sf.read()
+                lyrics = vtt_to_plain_lyrics(raw_vtt)
+                lyrics_lrc = vtt_to_lrc(raw_vtt)
                 if lyrics:
                     lyrics_source = "Subtítulos del video"
             except Exception:
                 lyrics = ""
+                lyrics_lrc = ""
 
         with open(audio_path, "rb") as af:
             audio_bytes = af.read()
@@ -327,6 +395,7 @@ def extract_video_audio_and_lyrics(url):
             "format": ext,
             "durationSec": duration_sec,
             "lyrics": lyrics,
+            "lyricsLrc": lyrics_lrc,
             "lyricsSource": lyrics_source,
             "audioBase64": base64.b64encode(audio_bytes).decode("ascii"),
         }
@@ -414,12 +483,12 @@ def create_server(host=DEFAULT_HOST, port=DEFAULT_PORT):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Auxiliar local seguro para Música Tío")
+    parser = argparse.ArgumentParser(description="Auxiliar local seguro para Junior Sound")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     args = parser.parse_args()
 
     bins = find_binaries()
-    safe_print(f"Auxiliar Música Tío v{SERVICE_VERSION} listo en http://{DEFAULT_HOST}:{args.port}")
+    safe_print(f"Auxiliar Junior Sound v{SERVICE_VERSION} listo en http://{DEFAULT_HOST}:{args.port}")
     safe_print(f" - yt-dlp disponible: {'SI' if bins['yt_dlp'] else 'NO (ejecuta INSTALAR_TODO_AQUI.bat)'}")
     safe_print(f" - ffmpeg disponible: {'SI' if bins['ffmpeg'] else 'NO (usará audio directo m4a/webm)'}")
     safe_print("Deja esta ventana abierta (o usa INSTALAR_TODO_AQUI.bat para iniciarlo oculto con Windows).")

@@ -1,5 +1,5 @@
 {
-  "version": "1.2.3",
-  "releasedAt": "2026-12-22",
-  "notes": "El indicador de Espacio Usado ahora muestra únicamente la memoria consumida (sin tope fijo)."
+  "version": "1.3.0",
+  "releasedAt": "2026-12-23",
+  "notes": "Nuevo diseño moderno Junior Sound, sin botones de búsqueda rápida con 1 clic y con sincronización exacta de subtítulos .VTT/.LRC más ajuste manual de tiempo (Atrasar/Adelantar letra) en Karaoke."
 }

@@ -79,3 +79,34 @@ test('fetchLyricsFromLrclib devuelve syncedLyrics y LibraryDB persiste lyricsLrc
   const updated = await db.updateSongMeta(saved.song.id, { lyricsLrc: '[00:01.00] Nueva' });
   assert.equal(updated.lyricsLrc, '[00:01.00] Nueva');
 });
+
+test('findActiveLyricIndex respeta offsetSec sin adelantarse y LibraryDB persiste lyricsOffsetSec', async () => {
+  const lines = [
+    { timeSec: 10.0, text: 'Primera línea' },
+    { timeSec: 15.0, text: 'Segunda línea' },
+  ];
+
+  // Sin adelanto artificial (+0.15s eliminado)
+  assert.equal(findActiveLyricIndex(lines, 9.9, 0), -1);
+  assert.equal(findActiveLyricIndex(lines, 10.2, 0), 0);
+
+  // Atrasar letra (-1.0s): a los 10.2s aún no entra; entra hasta 11.0s
+  assert.equal(findActiveLyricIndex(lines, 10.2, -1.0), -1);
+  assert.equal(findActiveLyricIndex(lines, 11.0, -1.0), 0);
+
+  const db = createLibraryDB({ memoryOnly: true });
+  await db.init();
+  const saved = await db.addSong({
+    title: 'Corrido Offset',
+    artist: 'Banda Test',
+    genre: 'Banda',
+    format: 'mp3',
+    bytes: new Uint8Array([4, 5, 6]),
+    sha256: 'offset_hash_1',
+    lyricsOffsetSec: -1.5,
+  });
+  assert.equal(saved.song.lyricsOffsetSec, -1.5);
+
+  const updated = await db.updateSongMeta(saved.song.id, { lyricsOffsetSec: 0.5 });
+  assert.equal(updated.lyricsOffsetSec, 0.5);
+});

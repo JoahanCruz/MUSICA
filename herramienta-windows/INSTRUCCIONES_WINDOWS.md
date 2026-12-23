@@ -1,6 +1,6 @@
 # 💻 Auxiliar Local para Windows (Extraer Audio y Letra de YouTube)
 
-Esta carpeta te permite que, en la laptop con Windows de tu familiar, la app **Música Tío** pueda **pegar enlaces de YouTube** (o de otros sitios compatibles), extraer el audio (`.mp3`) y la **letra** para Karaoke, pasar el archivo por el **Escudo Antivirus** y guardarlo en *Mi Música*.
+Esta carpeta te permite que, en la laptop con Windows de tu familiar, la app **Junior Sound** pueda **pegar enlaces de YouTube** (o de otros sitios compatibles), extraer el audio (`.mp3`) y la **letra sincronizada** para Karaoke, pasar el archivo por el **Escudo Antivirus** y guardarlo en *Mi Música*.
 
 ---
 
@@ -50,7 +50,7 @@ Por seguridad, un navegador web **no puede ejecutar programas `.py` o `.bat` por
 
 ## 3. Cómo confirmar que está funcionando
 
-1. Abre **Música Tío** y entra a la pestaña **⬇️ Descargar Música**.
+1. Abre **Junior Sound** y entra a la pestaña **⬇️ Descargar Música**.
 2. Arriba del cuadro de **Extraer Audio y Letra desde Video** verás un indicador verde:
    **`🟢 Auxiliar de Windows conectado (Listo para YouTube + Letra)`**
 3. La primera vez que Edge o Chrome se conecten desde GitHub Pages a `127.0.0.1:47821`, es posible que el navegador muestre un aviso preguntando si permites conectarte a un servicio local en tu dispositivo; pulsa **Permitir**.

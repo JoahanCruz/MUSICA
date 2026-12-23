@@ -1,5 +1,5 @@
 @echo off
-title Auxiliar de Musica Tio (Puerto 47821)
+title Auxiliar de Junior Sound (Puerto 47821)
 cd /d "%~dp0"
 
 where python >nul 2>&1
@@ -20,3 +20,4 @@ echo Revisa el archivo INSTRUCCIONES_WINDOWS.md para instalarlo en 1 paso.
 pause
 
 :end
+ 

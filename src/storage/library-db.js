@@ -114,6 +114,7 @@ export function createLibraryDB(options = {}) {
     durationSec = 0,
     lyrics = '',
     lyricsLrc = '',
+    lyricsOffsetSec = 0,
     source = 'local',
   }) {
     await init();
@@ -141,6 +142,7 @@ export function createLibraryDB(options = {}) {
       durationSec: Number(durationSec) || 0,
       lyrics: String(lyrics || ''),
       lyricsLrc: String(lyricsLrc || ''),
+      lyricsOffsetSec: Number(lyricsOffsetSec) || 0,
       favorite: false,
       source: String(source || 'local'),
       createdAt: Date.now() + seq,
@@ -208,7 +210,7 @@ export function createLibraryDB(options = {}) {
 
   async function updateSongMeta(id, patch = {}) {
     await init();
-    const allowed = ['title', 'artist', 'genre', 'lyrics', 'lyricsLrc', 'favorite', 'durationSec'];
+    const allowed = ['title', 'artist', 'genre', 'lyrics', 'lyricsLrc', 'lyricsOffsetSec', 'favorite', 'durationSec'];
 
     if (useMemory) {
       const current = memSongs.get(id);

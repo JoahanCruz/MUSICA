@@ -53,10 +53,10 @@ export function parseSyncedOrPlainLyrics({ lyrics = '', lyricsLrc = '', duration
     return { mode: 'none', lines: [] };
   }
 
-  // Distribuir suavemente entre ~6% y ~92% de la duración de la canción
+  // Distribuir suavemente entre ~12% (máx 14s para intros de banda) y ~92% de la duración
   const dur = Number(durationSec) > 0 ? Number(durationSec) : plainLines.length * 4;
-  const startSec = Math.min(8, dur * 0.06);
-  const usableSpan = Math.max(plainLines.length, dur * 0.86);
+  const startSec = Math.min(14, dur * 0.12);
+  const usableSpan = Math.max(plainLines.length, dur * 0.80);
   const step = usableSpan / plainLines.length;
 
   const lines = plainLines.map((text, idx) => ({
@@ -67,12 +67,12 @@ export function parseSyncedOrPlainLyrics({ lyrics = '', lyricsLrc = '', duration
   return { mode: 'proportional', lines };
 }
 
-export function findActiveLyricIndex(lines, currentTimeSec) {
+export function findActiveLyricIndex(lines, currentTimeSec, offsetSec = 0) {
   if (!Array.isArray(lines) || lines.length === 0) return -1;
-  const t = Number(currentTimeSec) || 0;
+  const t = (Number(currentTimeSec) || 0) + (Number(offsetSec) || 0);
   let active = -1;
   for (let i = 0; i < lines.length; i++) {
-    if (t + 0.15 >= lines[i].timeSec) {
+    if (t >= lines[i].timeSec) {
       active = i;
     } else {
       break;
