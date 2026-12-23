@@ -1,5 +1,5 @@
 import { test, assert } from './test-harness.js';
-import { createLibraryDB } from '../src/storage/library-db.js';
+import { createLibraryDB, resolveSongGroup } from '../src/storage/library-db.js';
 
 test('guarda canciones en IndexedDB real, evita duplicados por SHA-256, filtra por búsqueda/género y guarda letras', async () => {
   const db = createLibraryDB({ dbName: `test_db_${Date.now()}_${Math.random()}` });
@@ -66,4 +66,46 @@ test('guarda canciones en IndexedDB real, evita duplicados por SHA-256, filtra p
 
   await db.deleteSong(second.song.id);
   assert.equal((await db.listSongs()).length, 1);
+});
+
+test('clasifica canciones por grupo, autodetecta grupo desde artista limpio, crea grupos personalizados y filtra por grupo', async () => {
+  const db = createLibraryDB({ memoryOnly: true });
+  await db.init();
+
+  const first = await db.addSong({
+    title: 'El Ahuate',
+    artist: 'Banda Los Costeños - Topic',
+    genre: 'Banda',
+    format: 'mp3',
+    bytes: new Uint8Array([1, 2, 3]),
+    sha256: 'grp_hash_1',
+  });
+  assert.equal(resolveSongGroup(first.song), 'Banda Los Costeños');
+
+  await db.addCustomGroup('Los Costeños');
+  await db.addCustomGroup('los costeños'); // No debe duplicar
+  await db.updateSongMeta(first.song.id, { group: 'Los Costeños' });
+
+  await db.addSong({
+    title: 'Canción Sin Grupo',
+    artist: 'Memoria USB',
+    genre: 'Otros',
+    format: 'mp3',
+    bytes: new Uint8Array([4, 5, 6]),
+    sha256: 'grp_hash_2',
+  });
+
+  const info = await db.listGroups();
+  assert.equal(info.groups.length, 1);
+  assert.equal(info.groups[0].name, 'Los Costeños');
+  assert.equal(info.groups[0].count, 1);
+  assert.equal(info.ungroupedCount, 1);
+
+  const onlyCostenos = await db.listSongs({ group: 'Los Costeños' });
+  assert.equal(onlyCostenos.length, 1);
+  assert.equal(onlyCostenos[0].title, 'El Ahuate');
+
+  const ungrouped = await db.listSongs({ group: '__UNGROUPED__' });
+  assert.equal(ungrouped.length, 1);
+  assert.equal(ungrouped[0].title, 'Canción Sin Grupo');
 });

@@ -3,6 +3,7 @@ import {
 } from '../security/scanner.js';
 import {
   createLibraryDB,
+  resolveSongGroup,
 } from '../storage/library-db.js';
 import {
   collectEntriesFromDirectoryHandle,
@@ -47,7 +48,7 @@ import {
   createPwaInstallHelper,
 } from '../pwa/updater.js';
 
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.3.2';
 
 const SONG_GENRE_OPTIONS = [
   { value: 'Banda', label: '🎺 Banda' },
@@ -121,6 +122,8 @@ async function initSonideroApp() {
   let crossfadingOut = false;
   let transitionToken = 0;
   let libraryGenreFilter = 'Todas';
+  let selectedGroupFilter = 'ALL';
+  let pendingSongIdForNewGroup = null;
   let pendingPartyConfirmSong = null;
   let fsLyricsFontRem = 2.0;
 
@@ -511,16 +514,62 @@ async function initSonideroApp() {
     controller.setKaraoke(!st.karaokeEnabled, st.karaokeIntensity);
   });
 
+  function normalizeGroupKey(str) {
+    return String(str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+  }
+
+  function renderGroupsExplorer(groupsInfo, currentVisibleSongsCount = 0) {
+    const explorer = document.getElementById('groupsExplorerBox');
+    const isGroupsTab = libraryGenreFilter === 'Grupos';
+    explorer.classList.toggle('hidden', !isGroupsTab);
+    if (!isGroupsTab) return;
+
+    const chipsBox = document.getElementById('groupChipsContainer');
+    const parts = [
+      `<button class="group-chip-btn ${selectedGroupFilter === 'ALL' ? 'active' : ''}" data-group="ALL" type="button">📋 Todos los Grupos</button>`,
+      ...groupsInfo.groups.map((g) => {
+        const active = normalizeGroupKey(selectedGroupFilter) === normalizeGroupKey(g.name);
+        return `<button class="group-chip-btn ${active ? 'active' : ''}" data-group="${escapeHtml(g.name)}" type="button">👥 ${escapeHtml(g.name)} (${g.count})</button>`;
+      }),
+    ];
+    if (groupsInfo.ungroupedCount > 0) {
+      parts.push(
+        `<button class="group-chip-btn ${selectedGroupFilter === '__UNGROUPED__' ? 'active' : ''}" data-group="__UNGROUPED__" type="button">📂 Sin grupo (${groupsInfo.ungroupedCount})</button>`
+      );
+    }
+    chipsBox.innerHTML = parts.join('');
+
+    chipsBox.querySelectorAll('.group-chip-btn').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        selectedGroupFilter = chip.dataset.group;
+        renderLibraryList();
+      });
+    });
+
+    const actionsRow = document.getElementById('activeGroupActionsRow');
+    const showQueueBtn = selectedGroupFilter !== 'ALL' && selectedGroupFilter !== '__UNGROUPED__' && currentVisibleSongsCount > 0;
+    actionsRow.classList.toggle('hidden', !showQueueBtn);
+  }
+
   // Renderizado de Mi Música
   async function renderLibraryList() {
     const query = document.getElementById('librarySearchInput').value;
     const favOnly = libraryGenreFilter === 'Favoritas';
-    const genre = favOnly ? 'Todas' : libraryGenreFilter;
+    const isGroupsMode = libraryGenreFilter === 'Grupos';
+    const genre = (favOnly || isGroupsMode) ? 'Todas' : libraryGenreFilter;
+    const groupFilter = isGroupsMode ? selectedGroupFilter : '';
 
-    const songs = await db.listSongs({ query, genre, favoritesOnly: favOnly });
+    const groupsInfo = await db.listGroups();
+    const songs = await db.listSongs({ query, genre, group: groupFilter, favoritesOnly: favOnly });
     const allSongs = await db.listSongs();
     document.getElementById('librarySummaryText').textContent =
       `${allSongs.length} ${allSongs.length === 1 ? 'canción lista' : 'canciones listas'} en tu computadora para tocar sin internet`;
+
+    renderGroupsExplorer(groupsInfo, songs.length);
 
     const container = document.getElementById('songListContainer');
     if (songs.length === 0) {
@@ -534,12 +583,17 @@ async function initSonideroApp() {
     }
 
     const currentId = controller.getState().currentSong?.id;
-    container.innerHTML = songs.map((song) => `
+    container.innerHTML = songs.map((song) => {
+      const songGroup = resolveSongGroup(song);
+      const normSongGroup = normalizeGroupKey(songGroup);
+      return `
       <div class="song-card ${song.id === currentId ? 'playing-now' : ''}" data-song-id="${escapeHtml(song.id)}">
         <div class="song-meta">
           <div class="song-title">${song.favorite ? '⭐ ' : ''}${escapeHtml(song.title)}</div>
           <div class="song-sub">
-            ${escapeHtml(song.artist)} • <strong>${escapeHtml(song.genre)}</strong>
+            ${escapeHtml(song.artist)}
+            ${songGroup ? ` • 👥 <strong>${escapeHtml(songGroup)}</strong>` : ''}
+            • <strong>${escapeHtml(song.genre)}</strong>
             ${song.durationSec ? ` • ${formatTime(song.durationSec)}` : ''}
             • ${formatMegabytes(song.sizeBytes)}
           </div>
@@ -553,12 +607,20 @@ async function initSonideroApp() {
               `<option value="${escapeHtml(opt.value)}" ${song.genre === opt.value ? 'selected' : ''}>${escapeHtml(opt.label)}</option>`
             ).join('')}
           </select>
+          <select class="genre-select group-select act-group-select" aria-label="Clasificar grupo">
+            <option value="" ${!songGroup ? 'selected' : ''}>👥 Sin grupo</option>
+            ${groupsInfo.groups.map((g) =>
+              `<option value="${escapeHtml(g.name)}" ${normSongGroup && normSongGroup === normalizeGroupKey(g.name) ? 'selected' : ''}>👥 ${escapeHtml(g.name)}</option>`
+            ).join('')}
+            <option value="__NEW__">➕ Crear nuevo grupo...</option>
+          </select>
           <button class="btn btn-secondary btn-small act-fav" type="button" title="Marcar favorita">${song.favorite ? '💛' : '⭐'}</button>
           <button class="btn btn-secondary btn-small act-lyrics" type="button">🎤 Letra</button>
           <button class="btn btn-danger btn-small act-delete" type="button" title="Borrar canción">🗑️</button>
         </div>
       </div>
-    `).join('');
+    `;
+    }).join('');
 
     container.querySelectorAll('.song-card').forEach((card) => {
       const id = card.dataset.songId;
@@ -583,6 +645,30 @@ async function initSonideroApp() {
         showToast(`"${song.title}" clasificada en ${newGenre}.`, 'success');
         await renderLibraryList();
         renderQueueList();
+      });
+      card.querySelector('.act-group-select').addEventListener('change', async (e) => {
+        const chosen = e.target.value;
+        if (chosen === '__NEW__') {
+          pendingSongIdForNewGroup = song.id;
+          libraryGenreFilter = 'Grupos';
+          document.querySelectorAll('#libraryGenrePills .pill-btn').forEach((p) => {
+            p.classList.toggle('active', p.dataset.genre === 'Grupos');
+          });
+          await renderLibraryList();
+          const input = document.getElementById('newGroupNameInput');
+          if (input) input.focus();
+          showToast('Escribe arriba el nombre del nuevo grupo y pulsa "Crear Grupo".', 'info');
+          return;
+        }
+        await db.updateSongMeta(song.id, { group: chosen });
+        showToast(
+          chosen
+            ? `"${song.title}" guardada en el grupo "${chosen}".`
+            : `"${song.title}" marcada sin grupo.`,
+          'success'
+        );
+        await renderLibraryList();
+        await renderUsbExportChecklist();
       });
       card.querySelector('.act-fav').addEventListener('click', async () => {
         await db.updateSongMeta(song.id, { favorite: !song.favorite });
@@ -660,6 +746,49 @@ async function initSonideroApp() {
       document.querySelectorAll('#libraryGenrePills .pill-btn').forEach((p) => p.classList.toggle('active', p === pill));
       renderLibraryList();
     });
+  });
+
+  document.getElementById('newGroupForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('newGroupNameInput');
+    const cleanName = input.value.replace(/\s+/g, ' ').trim();
+    if (!cleanName) {
+      showToast('Escribe el nombre del grupo (ejemplo: Los Costeños).', 'error');
+      return;
+    }
+
+    await db.addCustomGroup(cleanName);
+    input.value = '';
+
+    if (pendingSongIdForNewGroup) {
+      await db.updateSongMeta(pendingSongIdForNewGroup, { group: cleanName });
+      selectedGroupFilter = cleanName;
+      pendingSongIdForNewGroup = null;
+      showToast(`Grupo "${cleanName}" creado y canción asignada.`, 'success');
+    } else {
+      showToast(`Grupo "${cleanName}" creado. Ya puedes clasificar canciones en él.`, 'success');
+    }
+
+    await renderLibraryList();
+    await renderUsbExportChecklist();
+  });
+
+  document.getElementById('queueWholeGroupBtn').addEventListener('click', async () => {
+    if (selectedGroupFilter === 'ALL' || selectedGroupFilter === '__UNGROUPED__') return;
+    const groupSongs = await db.listSongs({ group: selectedGroupFilter });
+    if (groupSongs.length === 0) return;
+
+    const st = controller.getState();
+    let startIdx = 0;
+    if (!st.currentSong) {
+      await attemptPlaySong(groupSongs[0], true);
+      startIdx = 1;
+    }
+    for (let i = startIdx; i < groupSongs.length; i++) {
+      controller.enqueueEnd(groupSongs[i]);
+    }
+    renderQueueList();
+    showToast(`Se agregaron ${groupSongs.length} canciones de "${selectedGroupFilter}" a la cola.`, 'success');
   });
 
   // Crear pista de prueba offline (Banda + Karaoke)
@@ -1359,7 +1488,20 @@ async function initSonideroApp() {
 
   // Exportar a Memoria USB
   async function renderUsbExportChecklist() {
-    const mode = document.getElementById('usbExportFilterSelect').value;
+    const selectEl = document.getElementById('usbExportFilterSelect');
+    const prevValue = selectEl.value;
+    const optGroup = document.getElementById('usbExportGroupsOptgroup');
+    if (optGroup) {
+      const { groups } = await db.listGroups();
+      optGroup.innerHTML = groups.map((g) =>
+        `<option value="GROUP:${escapeHtml(g.name)}">Grupo: ${escapeHtml(g.name)} (${g.count})</option>`
+      ).join('');
+      if (prevValue && Array.from(selectEl.options).some((o) => o.value === prevValue)) {
+        selectEl.value = prevValue;
+      }
+    }
+
+    const mode = selectEl.value;
     const wrapper = document.getElementById('usbSelectableListWrapper');
     if (mode !== 'SELECTED') {
       wrapper.classList.add('hidden');
@@ -1389,6 +1531,8 @@ async function initSonideroApp() {
       songsToExport = await db.listSongs();
     } else if (mode === 'FAVORITES') {
       songsToExport = await db.listSongs({ favoritesOnly: true });
+    } else if (mode.startsWith('GROUP:')) {
+      songsToExport = await db.listSongs({ group: mode.slice(6) });
     } else if (mode === 'SELECTED') {
       const checkedIds = new Set(
         Array.from(document.querySelectorAll('#usbSelectableListWrapper input[type="checkbox"]:checked'))

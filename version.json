@@ -1,5 +1,5 @@
 {
-  "version": "1.3.1",
+  "version": "1.3.2",
   "releasedAt": "2026-12-23",
-  "notes": "Selector desplegable en cada canción para clasificar su género fácilmente, mejor detección automática y transiciones suaves con desvanecido de salida, pausa breve y entrada gradual entre canciones en cola."
+  "notes": "Nueva opción Grupos en Mi Música para organizar y filtrar canciones por banda/grupo (ej. Los Costeños), crear grupos nuevos, encolar un grupo completo y exportar un grupo a USB."
 }

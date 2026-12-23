@@ -14,6 +14,37 @@ function normalizeText(str) {
     .trim();
 }
 
+const GENERIC_ARTIST_NAMES = new Set([
+  'artista desconocido',
+  'memoria usb',
+  'video extraido',
+  'video local / enlace directo',
+  'descarga directa',
+  'descarga gratuita',
+  'archivo abierto',
+  'biblioteca abierta',
+  'catalogo familiar',
+  'generador interno sin internet',
+  'artista independiente',
+]);
+
+export function cleanGroupNameFromArtist(artist) {
+  const cleaned = String(artist || '')
+    .replace(/(?:\s*-\s*topic|\s+oficial|\s+official|\s*vevo)$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  if (GENERIC_ARTIST_NAMES.has(normalizeText(cleaned))) return '';
+  return cleaned;
+}
+
+export function resolveSongGroup(song) {
+  if (song && typeof song.group === 'string') {
+    return song.group.trim();
+  }
+  return cleanGroupNameFromArtist(song?.artist);
+}
+
 function makeId() {
   if (globalThis.crypto?.randomUUID) {
     return globalThis.crypto.randomUUID();
@@ -108,6 +139,7 @@ export function createLibraryDB(options = {}) {
     title,
     artist = 'Artista Desconocido',
     genre = 'Banda',
+    group = undefined,
     format = 'mp3',
     bytes,
     sha256,
@@ -135,6 +167,7 @@ export function createLibraryDB(options = {}) {
       title: String(title || 'Canción sin título').trim(),
       artist: String(artist || 'Artista Desconocido').trim(),
       genre: String(genre || 'Banda').trim(),
+      group: group !== undefined ? String(group).trim() : cleanGroupNameFromArtist(artist),
       format: cleanFormat,
       mimeType,
       sha256: String(sha256 || ''),
@@ -163,7 +196,7 @@ export function createLibraryDB(options = {}) {
 
   async function listSongs(filter = {}) {
     await init();
-    const { query = '', genre = '', favoritesOnly = false } = filter;
+    const { query = '', genre = '', group = '', favoritesOnly = false } = filter;
 
     let all = [];
     if (useMemory) {
@@ -175,20 +208,77 @@ export function createLibraryDB(options = {}) {
 
     const normQuery = normalizeText(query);
     const normGenre = normalizeText(genre);
+    const normGroup = normalizeText(group);
 
     return all
       .filter((song) => {
         if (favoritesOnly && !song.favorite) return false;
-        if (normGenre && normGenre !== 'todas' && normGenre !== 'todos') {
+        if (normGenre && normGenre !== 'todas' && normGenre !== 'todos' && normGenre !== 'grupos') {
           if (normalizeText(song.genre) !== normGenre) return false;
         }
+        const songGroup = resolveSongGroup(song);
+        if (group === '__UNGROUPED__') {
+          if (songGroup !== '') return false;
+        } else if (normGroup && normGroup !== 'todos' && normGroup !== 'todas' && normGroup !== 'all') {
+          if (normalizeText(songGroup) !== normGroup) return false;
+        }
         if (normQuery) {
-          const haystack = normalizeText(`${song.title} ${song.artist} ${song.genre}`);
+          const haystack = normalizeText(`${song.title} ${song.artist} ${song.genre} ${songGroup}`);
           if (!haystack.includes(normQuery)) return false;
         }
         return true;
       })
       .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  async function addCustomGroup(name) {
+    const clean = String(name || '').replace(/\s+/g, ' ').trim();
+    const current = await getSetting('customGroups', []);
+    const list = Array.isArray(current) ? current.slice() : [];
+    if (!clean) return list;
+
+    const norm = normalizeText(clean);
+    if (!list.some((g) => normalizeText(g) === norm)) {
+      list.push(clean);
+      await setSetting('customGroups', list);
+    }
+    return list;
+  }
+
+  async function listGroups() {
+    const allSongs = await listSongs();
+    const saved = await getSetting('customGroups', []);
+    const customList = Array.isArray(saved) ? saved : [];
+    const byNorm = new Map();
+
+    for (const rawName of customList) {
+      const clean = String(rawName || '').trim();
+      if (!clean) continue;
+      const key = normalizeText(clean);
+      if (!byNorm.has(key)) {
+        byNorm.set(key, { name: clean, count: 0 });
+      }
+    }
+
+    let ungroupedCount = 0;
+    for (const song of allSongs) {
+      const songGroup = resolveSongGroup(song);
+      if (!songGroup) {
+        ungroupedCount += 1;
+        continue;
+      }
+      const key = normalizeText(songGroup);
+      if (!byNorm.has(key)) {
+        byNorm.set(key, { name: songGroup, count: 1 });
+      } else {
+        byNorm.get(key).count += 1;
+      }
+    }
+
+    const groups = Array.from(byNorm.values()).sort((a, b) =>
+      a.name.localeCompare(b.name, 'es', { sensitivity: 'base' })
+    );
+    return { groups, ungroupedCount };
   }
 
   async function getSongWithAudio(id) {
@@ -210,7 +300,7 @@ export function createLibraryDB(options = {}) {
 
   async function updateSongMeta(id, patch = {}) {
     await init();
-    const allowed = ['title', 'artist', 'genre', 'lyrics', 'lyricsLrc', 'lyricsOffsetSec', 'favorite', 'durationSec'];
+    const allowed = ['title', 'artist', 'genre', 'group', 'lyrics', 'lyricsLrc', 'lyricsOffsetSec', 'favorite', 'durationSec'];
 
     if (useMemory) {
       const current = memSongs.get(id);
@@ -298,6 +388,8 @@ export function createLibraryDB(options = {}) {
     init,
     addSong,
     listSongs,
+    addCustomGroup,
+    listGroups,
     getSongWithAudio,
     updateSongMeta,
     deleteSong,

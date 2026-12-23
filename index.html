@@ -96,12 +96,34 @@
 
           <div class="genre-pills" id="libraryGenrePills" role="group" aria-label="Filtrar por estilo">
             <button class="pill-btn active" data-genre="Todas" type="button">Todas</button>
+            <button class="pill-btn" data-genre="Grupos" type="button">👥 Grupos</button>
             <button class="pill-btn" data-genre="Banda" type="button">🎺 Banda</button>
             <button class="pill-btn" data-genre="Norteño" type="button">🪗 Norteño</button>
             <button class="pill-btn" data-genre="Cumbia" type="button">💃 Cumbia</button>
             <button class="pill-btn" data-genre="Corridos" type="button">🤠 Corridos</button>
             <button class="pill-btn" data-genre="Favoritas" type="button">⭐ Favoritas</button>
             <button class="pill-btn" data-genre="Otros" type="button">Otros</button>
+          </div>
+
+          <div id="groupsExplorerBox" class="groups-explorer-box hidden" aria-label="Clasificación por grupos">
+            <form id="newGroupForm" class="search-bar-row">
+              <input
+                id="newGroupNameInput"
+                type="text"
+                class="big-input"
+                placeholder="👥 Crear grupo nuevo (ej: Los Costeños, Banda MS...)"
+                aria-label="Nombre del nuevo grupo"
+              >
+              <button id="createGroupBtn" class="btn btn-accent" type="submit">
+                ➕ Crear Grupo
+              </button>
+            </form>
+            <div id="groupChipsContainer" class="genre-pills"></div>
+            <div id="activeGroupActionsRow" class="hidden">
+              <button id="queueWholeGroupBtn" class="btn btn-primary btn-small" type="button">
+                ▶️ Encolar Todo este Grupo
+              </button>
+            </div>
           </div>
 
           <div id="songListContainer" class="song-list"></div>
@@ -353,6 +375,7 @@
               <option value="Cumbia">Solo Cumbias</option>
               <option value="Corridos">Solo Corridos</option>
               <option value="FAVORITES">Solo mis Favoritas (⭐)</option>
+              <optgroup id="usbExportGroupsOptgroup" label="Por Grupo"></optgroup>
             </select>
           </div>
 

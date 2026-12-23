@@ -20,7 +20,7 @@ test('index.html, manifest.webmanifest y sw.js usan rutas relativas para GitHub 
     assert.equal(resp.status, 200, `Activo faltante en Service Worker: ${relPath}`);
   }
 
-  for (const label of ['Mi Música', 'Descargar Música', 'Karaoke y Ecualizador', 'Memoria USB', 'Hablar']) {
+  for (const label of ['Mi Música', 'Grupos', 'Descargar Música', 'Karaoke y Ecualizador', 'Memoria USB', 'Hablar']) {
     assert.ok(html.includes(label), `Falta etiqueta clave en UI: ${label}`);
   }
 
@@ -74,6 +74,25 @@ test('index.html inicia sin errores en el navegador, crea pista de prueba offlin
     doc.querySelector('#libraryGenrePills [data-genre="Cumbia"]').click();
     await new Promise((r) => setTimeout(r, 200));
     assert.equal(doc.querySelectorAll('#songListContainer .song-card').length, 1, 'La canción reclasificada debe aparecer en el filtro Cumbia');
+
+    // Probar pestaña Grupos: crear grupo Los Costeños, asignar la canción y filtrar por ese grupo
+    doc.querySelector('#libraryGenrePills [data-genre="Grupos"]').click();
+    await new Promise((r) => setTimeout(r, 200));
+    doc.getElementById('newGroupNameInput').value = 'Los Costeños';
+    doc.getElementById('createGroupBtn').click();
+    await new Promise((r) => setTimeout(r, 250));
+    const groupSelect = doc.querySelector('#songListContainer .song-card .act-group-select');
+    assert.ok(groupSelect, 'Debe existir el selector desplegable .act-group-select en cada canción');
+    groupSelect.value = 'Los Costeños';
+    groupSelect.dispatchEvent(new iframe.contentWindow.Event('change'));
+    await new Promise((r) => setTimeout(r, 250));
+    const chip = doc.querySelector('#groupChipsContainer [data-group="Los Costeños"]');
+    assert.ok(chip, 'Debe aparecer el chip del grupo Los Costeños');
+    chip.click();
+    await new Promise((r) => setTimeout(r, 200));
+    const groupCards = doc.querySelectorAll('#songListContainer .song-card');
+    assert.equal(groupCards.length, 1, 'Debe mostrarse la canción dentro del grupo Los Costeños');
+    assert.ok(groupCards[0].textContent.includes('Los Costeños'), 'La tarjeta debe mostrar el grupo asignado');
 
     // Cambiar a pestaña Ayuda y ejecutar autoprueba del Escudo Antivirus
     doc.querySelector('[data-tab="tab-help"]').click();
