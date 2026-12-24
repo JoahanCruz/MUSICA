@@ -2,6 +2,11 @@
 title Auxiliar de Junior Sound (Puerto 47821)
 cd /d "%~dp0"
 
+if exist "%~dp0portable\python\python.exe" (
+    "%~dp0portable\python\python.exe" "%~dp0auxiliar_musica_tio.py"
+    goto :end
+)
+
 where python >nul 2>&1
 if %errorlevel%==0 (
     python "%~dp0auxiliar_musica_tio.py"
@@ -16,8 +21,7 @@ if %errorlevel%==0 (
 
 echo.
 echo No se encontro Python en esta computadora.
-echo Revisa el archivo INSTRUCCIONES_WINDOWS.md para instalarlo en 1 paso.
+echo Ejecuta INSTALAR_TODO_AQUI.bat para preparar todo automaticamente (no usa WinGet).
 pause
 
 :end
- 

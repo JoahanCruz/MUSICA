@@ -215,9 +215,18 @@ def _find_in_winget_dirs(exe_name):
     return None
 
 
-def find_binaries():
-    yt_dlp = shutil.which("yt-dlp") or _find_in_winget_dirs("yt-dlp.exe")
-    ffmpeg = shutil.which("ffmpeg") or _find_in_winget_dirs("ffmpeg.exe")
+def _find_in_portable_bin(exe_name, base_dir=None):
+    root = base_dir or os.path.dirname(os.path.abspath(__file__))
+    for rel in (os.path.join("portable", "bin", exe_name), os.path.join("bin", exe_name)):
+        candidate = os.path.join(root, rel)
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def find_binaries(base_dir=None):
+    yt_dlp = _find_in_portable_bin("yt-dlp.exe", base_dir) or shutil.which("yt-dlp") or _find_in_winget_dirs("yt-dlp.exe")
+    ffmpeg = _find_in_portable_bin("ffmpeg.exe", base_dir) or shutil.which("ffmpeg") or _find_in_winget_dirs("ffmpeg.exe")
     return {
         "yt_dlp": yt_dlp,
         "ffmpeg": ffmpeg,

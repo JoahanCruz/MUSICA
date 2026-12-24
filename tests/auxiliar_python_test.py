@@ -241,6 +241,30 @@ dicen que nací en El Roble
             server.shutdown()
             server.server_close()
 
+    def test_find_binaries_prefers_portable_bin_folder(self):
+        import tempfile
+        import shutil
+        mod = load_helper_module()
+        orig_which = mod.shutil.which
+        temp_root = tempfile.mkdtemp(prefix="portable_test_")
+        try:
+            bin_dir = os.path.join(temp_root, "portable", "bin")
+            os.makedirs(bin_dir, exist_ok=True)
+            fake_yt = os.path.join(bin_dir, "yt-dlp.exe")
+            fake_ff = os.path.join(bin_dir, "ffmpeg.exe")
+            with open(fake_yt, "wb") as f:
+                f.write(b"fake")
+            with open(fake_ff, "wb") as f:
+                f.write(b"fake")
+
+            mod.shutil.which = lambda _name: "C:/system/other.exe"
+            bins = mod.find_binaries(base_dir=temp_root)
+            self.assertEqual(bins["yt_dlp"], fake_yt)
+            self.assertEqual(bins["ffmpeg"], fake_ff)
+        finally:
+            mod.shutil.which = orig_which
+            shutil.rmtree(temp_root, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()
