@@ -14,18 +14,27 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 import urllib.parse
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 47821
 SERVICE_NAME = "musica-tio-auxiliar"
-SERVICE_VERSION = "1.0.0"
+SERVICE_VERSION = "1.1.0"
 MAX_AUDIO_BYTES = 40 * 1024 * 1024  # 40 MB límite de seguridad para RAM del navegador
+MAX_VIDEO_BYTES = 150 * 1024 * 1024  # 150 MB límite para videos Karaoke MP4 (720p)
+MEDIA_TOKEN_TTL_SEC = 300
+MEDIA_STREAM_CHUNK_BYTES = 262144
 
 AUDIO_EXTENSIONS = (".mp3", ".m4a", ".ogg", ".opus", ".webm", ".wav", ".flac")
+VIDEO_EXTENSIONS = (".mp4", ".m4v", ".webm", ".mkv")
+PENDING_MEDIA_FILES = {}
+PENDING_MEDIA_LOCK = threading.Lock()
 ALLOWED_ORIGIN_RE = re.compile(
     r"^(https://[a-z0-9-]+\.github\.io|http://(localhost|127\.0\.0\.1)(:\d+)?)$",
     re.IGNORECASE,
@@ -251,7 +260,66 @@ def _pick_audio_file(temp_dir):
     return candidates[0]
 
 
-def extract_video_audio_and_lyrics(url):
+def _pick_video_file(temp_dir):
+    candidates = []
+    for name in os.listdir(temp_dir):
+        low = name.lower()
+        if low.endswith(".part"):
+            continue
+        if any(low.endswith(ext) for ext in VIDEO_EXTENSIONS):
+            candidates.append(os.path.join(temp_dir, name))
+    if not candidates:
+        return None
+
+    def rank(path):
+        low = path.lower()
+        if low.endswith(".mp4"):
+            ext_rank = 0
+        elif low.endswith(".m4v"):
+            ext_rank = 1
+        elif low.endswith(".webm"):
+            ext_rank = 2
+        else:
+            ext_rank = 3
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            size = 0
+        return (ext_rank, -size)
+
+    candidates.sort(key=rank)
+    return candidates[0]
+
+
+def _cleanup_expired_media():
+    now = time.monotonic()
+    expired_dirs = []
+    with PENDING_MEDIA_LOCK:
+        for tok in list(PENDING_MEDIA_FILES.keys()):
+            entry = PENDING_MEDIA_FILES[tok]
+            if now >= entry["expires_at"]:
+                PENDING_MEDIA_FILES.pop(tok, None)
+                expired_dirs.append(entry["temp_dir"])
+    for temp_dir in expired_dirs:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def _register_pending_media(file_path, temp_dir, mime_type):
+    token = secrets.token_urlsafe(24)
+    with PENDING_MEDIA_LOCK:
+        PENDING_MEDIA_FILES[token] = {
+            "file_path": file_path,
+            "temp_dir": temp_dir,
+            "mime_type": mime_type,
+            "expires_at": time.monotonic() + MEDIA_TOKEN_TTL_SEC,
+        }
+    return f"/media/{token}"
+
+
+def extract_video_audio_and_lyrics(url, mode="audio"):
+    _cleanup_expired_media()
+    clean_mode = "video" if str(mode or "audio").strip().lower() == "video" else "audio"
+
     ok, result = validate_video_url(url)
     if not ok:
         return 400, {"ok": False, "error": result}
@@ -270,6 +338,7 @@ def extract_video_audio_and_lyrics(url):
         }
 
     temp_dir = tempfile.mkdtemp(prefix="musica_tio_dl_")
+    keep_temp_dir = False
     try:
         output_tpl = os.path.join(temp_dir, "%(id)s.%(ext)s")
         cmd = [
@@ -288,7 +357,22 @@ def extract_video_audio_and_lyrics(url):
             output_tpl,
         ]
 
-        if ffmpeg:
+        if clean_mode == "video":
+            if ffmpeg:
+                cmd.extend([
+                    "--ffmpeg-location",
+                    os.path.dirname(ffmpeg),
+                    "-f",
+                    "bestvideo[height<=720][ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[ext=mp4]/best",
+                    "--merge-output-format",
+                    "mp4",
+                ])
+            else:
+                cmd.extend([
+                    "-f",
+                    "best[height<=720][ext=mp4]/best[ext=mp4]/best[ext=webm]/best",
+                ])
+        elif ffmpeg:
             cmd.extend([
                 "--ffmpeg-location",
                 os.path.dirname(ffmpeg),
@@ -312,12 +396,12 @@ def extract_video_audio_and_lyrics(url):
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=180,
+            timeout=300 if clean_mode == "video" else 180,
             shell=False,
         )
 
-        audio_path = _pick_audio_file(temp_dir)
-        if not audio_path:
+        media_path_disk = _pick_video_file(temp_dir) if clean_mode == "video" else _pick_audio_file(temp_dir)
+        if not media_path_disk:
             stderr_low = (proc.stderr or "").lower()
             if "sign in to confirm" in stderr_low or "not a bot" in stderr_low or "captcha" in stderr_low:
                 return 422, {
@@ -331,22 +415,28 @@ def extract_video_audio_and_lyrics(url):
                     "ok": False,
                     "error": "Este video es privado o ya no está disponible.",
                 }
+            kind_label = "video" if clean_mode == "video" else "audio"
             return 502, {
                 "ok": False,
                 "error": (
-                    "No se pudo obtener el audio de este enlace. Verifica que el enlace sea público y que tengas buena señal de internet."
+                    f"No se pudo obtener el {kind_label} de este enlace. Verifica que el enlace sea público y que tengas buena señal de internet."
                 ),
             }
 
-        file_size = os.path.getsize(audio_path)
-        if file_size > MAX_AUDIO_BYTES:
+        file_size = os.path.getsize(media_path_disk)
+        if clean_mode == "video" and file_size > MAX_VIDEO_BYTES:
+            return 413, {
+                "ok": False,
+                "error": "El video pesa demasiado y rebasa el límite recomendado de 150 MB para guardarlo seguro en la app.",
+            }
+        if clean_mode == "audio" and file_size > MAX_AUDIO_BYTES:
             return 413, {
                 "ok": False,
                 "error": "El audio dura demasiado y rebasa el límite recomendado de 40 MB para guardarlo seguro en la app.",
             }
 
         # Metadatos
-        title = os.path.splitext(os.path.basename(audio_path))[0]
+        title = os.path.splitext(os.path.basename(media_path_disk))[0]
         artist = "Video Extraído"
         duration_sec = 0
         for name in os.listdir(temp_dir):
@@ -384,12 +474,34 @@ def extract_video_audio_and_lyrics(url):
                 lyrics = ""
                 lyrics_lrc = ""
 
-        with open(audio_path, "rb") as af:
+        if clean_mode == "video":
+            ext = os.path.splitext(media_path_disk)[1].lstrip(".").lower() or "mp4"
+            mime = "video/webm" if ext == "webm" else "video/mp4"
+            media_path = _register_pending_media(media_path_disk, temp_dir, mime)
+            keep_temp_dir = True
+            return 200, {
+                "ok": True,
+                "mode": "video",
+                "mediaType": "video",
+                "title": title,
+                "artist": artist,
+                "format": ext,
+                "durationSec": duration_sec,
+                "lyrics": lyrics,
+                "lyricsLrc": lyrics_lrc,
+                "lyricsSource": lyrics_source,
+                "sizeBytes": file_size,
+                "mediaPath": media_path,
+            }
+
+        with open(media_path_disk, "rb") as af:
             audio_bytes = af.read()
 
-        ext = os.path.splitext(audio_path)[1].lstrip(".").lower() or "mp3"
+        ext = os.path.splitext(media_path_disk)[1].lstrip(".").lower() or "mp3"
         return 200, {
             "ok": True,
+            "mode": "audio",
+            "mediaType": "audio",
             "title": title,
             "artist": artist,
             "format": ext,
@@ -411,7 +523,8 @@ def extract_video_audio_and_lyrics(url):
             "error": "Ocurrió un error interno al procesar el video en el Auxiliar de Windows.",
         }
     finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        if not keep_temp_dir:
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def make_handler_class():
@@ -447,9 +560,40 @@ def make_handler_class():
                     "ok": True,
                     "service": SERVICE_NAME,
                     "version": SERVICE_VERSION,
+                    "supportsVideo": True,
                     "ytDlpAvailable": bool(bins["yt_dlp"]),
                     "ffmpegAvailable": bool(bins["ffmpeg"]),
                 })
+                return
+            if path.startswith("/media/"):
+                token = path[len("/media/"):]
+                if not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", token):
+                    self._send_json(404, {"ok": False, "error": "Archivo no encontrado."})
+                    return
+                _cleanup_expired_media()
+                with PENDING_MEDIA_LOCK:
+                    entry = PENDING_MEDIA_FILES.pop(token, None)
+                if not entry or not os.path.isfile(entry["file_path"]):
+                    if entry:
+                        shutil.rmtree(entry["temp_dir"], ignore_errors=True)
+                    self._send_json(404, {"ok": False, "error": "El archivo temporal expiró o ya fue descargado."})
+                    return
+                try:
+                    file_size = os.path.getsize(entry["file_path"])
+                    self.send_response(200)
+                    self._send_cors_headers()
+                    self.send_header("Content-Type", entry["mime_type"])
+                    self.send_header("Content-Length", str(file_size))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    with open(entry["file_path"], "rb") as fh:
+                        while True:
+                            chunk = fh.read(MEDIA_STREAM_CHUNK_BYTES)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                finally:
+                    shutil.rmtree(entry["temp_dir"], ignore_errors=True)
                 return
             self._send_json(404, {"ok": False, "error": "Ruta no encontrada."})
 
@@ -469,7 +613,10 @@ def make_handler_class():
                 self._send_json(400, {"ok": False, "error": "La solicitud enviada no es válida."})
                 return
 
-            status_code, payload = extract_video_audio_and_lyrics(data.get("url", ""))
+            status_code, payload = extract_video_audio_and_lyrics(
+                data.get("url", ""),
+                mode=data.get("mode", "audio"),
+            )
             self._send_json(status_code, payload)
 
         def log_message(self, fmt, *args):

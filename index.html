@@ -175,10 +175,10 @@
           </button>
         </form>
 
-        <!-- NUEVO: EXTRAER AUDIO Y LETRA DESDE LINK DE VIDEO (YOUTUBE / MP4 / LOCAL) -->
+        <!-- NUEVO: DESCARGAR VIDEO COMPLETO (KARAOKE MP4) O EXTRAER SOLO AUDIO + LETRA -->
         <div class="video-extract-card">
           <div class="section-header-row">
-            <h3>🎬 Convertir Enlace de Video a Audio + Letra (Karaoke)</h3>
+            <h3>🎬 Descargar Video Completo (Karaoke) o Solo Audio + Letra</h3>
             <div class="helper-status-row">
               <span id="helperStatusBadge" class="helper-pill offline">
                 ⚪ Auxiliar de Windows apagado
@@ -189,8 +189,12 @@
             </div>
           </div>
           <p class="helper-text" id="helperStatusHint">
-            Pega un link de <strong>YouTube</strong> (con el Auxiliar de Windows encendido) o un enlace directo <strong>.mp4 / .webm</strong>. También puedes sacar el audio de un video guardado en tu compu o USB.
+            Pega un link de <strong>YouTube</strong> (con el Auxiliar de Windows encendido) o un enlace directo <strong>.mp4 / .webm</strong>. Para canciones de Karaoke con letra en el video, elige <strong>Video Completo (MP4)</strong>.
           </p>
+          <div class="genre-pills video-mode-row" id="videoDownloadModeGroup" role="group" aria-label="Modo de descarga de video">
+            <button class="pill-btn active" data-video-mode="audio" type="button">🎵 Solo Audio (MP3 — más ligero)</button>
+            <button class="pill-btn" data-video-mode="video" type="button">🎬 Video Completo (MP4 — con letra en pantalla)</button>
+          </div>
           <div class="direct-link-grid">
             <input id="videoUrlTitleInput" type="text" class="big-input" placeholder="Nombre de la canción (opcional)">
             <input id="videoUrlInput" type="url" class="big-input" placeholder="https://www.youtube.com/watch?v=... o enlace .mp4">
@@ -332,7 +336,7 @@
         <div class="card">
           <h2>📥 1. Importar de Memoria USB a mi Computadora</h2>
           <p class="helper-text">
-            Si alguien te lleva una memoria USB en la fiesta, conéctala y elige un botón. <strong>Antes de copiar cualquier canción, el Escudo Antivirus la revisará</strong> para bloquear virus o limpiar datos extraños.
+            Si alguien te lleva una memoria USB en la fiesta, conéctala y elige un botón. <strong>Antes de copiar cualquier canción o video Karaoke (.mp3, .mp4), el Escudo Antivirus lo revisará</strong> para bloquear virus o limpiar datos extraños.
           </p>
 
           <div class="usb-action-stack">
@@ -340,11 +344,11 @@
               📂 Elegir Memoria USB Completa o Carpeta
             </button>
             <button id="usbImportFilesBtn" class="btn btn-secondary btn-xl" type="button">
-              🎵 Elegir Canciones Sueltas de la USB
+              🎵 Elegir Canciones o Videos Sueltos de la USB
             </button>
             <!-- Respaldos ocultos universales -->
             <input id="usbFallbackDirInput" type="file" webkitdirectory multiple class="hidden">
-            <input id="usbFallbackFilesInput" type="file" multiple accept=".mp3,.wav,.ogg,.flac,.m4a,audio/*" class="hidden">
+            <input id="usbFallbackFilesInput" type="file" multiple accept=".mp3,.wav,.ogg,.flac,.m4a,.mp4,.webm,audio/*,video/mp4,video/webm" class="hidden">
           </div>
 
           <div id="usbScanProgressCard" class="scan-progress-card hidden" role="status">
@@ -360,9 +364,9 @@
 
         <!-- EXPORTAR A USB -->
         <div class="card">
-          <h2>📤 2. Exportar mis Canciones a una Memoria USB</h2>
+          <h2>📤 2. Exportar mis Canciones y Videos a una Memoria USB</h2>
           <p class="helper-text">
-            Pasa tus canciones limpias y revisadas a una memoria USB conectada para compartirlas o llevar respaldo.
+            Pasa tus canciones (.mp3) y videos Karaoke completos (.mp4) limpios y revisados a una memoria USB conectada para compartirlos o verlos en cualquier pantalla.
           </p>
 
           <div class="control-group">
@@ -452,8 +456,6 @@
 
   <!-- REPRODUCTOR PERMANENTE INFERIOR -->
   <footer class="player-bar" aria-label="Controles de reproducción">
-    <audio id="mainAudioElement" crossorigin="anonymous"></audio>
-
     <div class="player-track-info">
       <div class="now-playing-badges">
         <span id="playingStatusBadge" class="mini-badge">LISTO</span>
@@ -487,6 +489,9 @@
     <div class="player-right-controls">
       <button id="micTalkoverBtn" class="btn btn-talkover" type="button">
         🗣️ Hablar (Bajar Música)
+      </button>
+      <button id="openVideoModalBtn" class="btn btn-accent hidden" type="button">
+        📺 Ver Video
       </button>
       <button id="quickKaraokeBtn" class="btn btn-secondary" type="button">
         🎤 Karaoke
@@ -540,6 +545,26 @@
         </div>
       </div>
       <div id="fsLyricsContent" class="fs-lyrics-content"></div>
+    </div>
+  </div>
+
+  <!-- MODAL DE VIDEO KARAOKE (REPRODUCTOR AUDIO + VIDEO MP4 INTEGRADO) -->
+  <div id="videoKaraokeModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="videoModalTitle">
+    <div class="modal-card modal-fullscreen modal-video-karaoke">
+      <div class="section-header-row fs-header-row">
+        <div>
+          <h2 id="videoModalTitle">🎬 Video Karaoke</h2>
+          <span class="mini-badge badge-video">📺 Letra en Pantalla Completa</span>
+        </div>
+        <div class="button-row-wrap fs-controls-wrap">
+          <button id="videoKaraokeVoiceBtn" class="btn btn-secondary btn-small" type="button">🎤 Quitar Voz: APAGADO</button>
+          <button id="videoFullscreenBtn" class="btn btn-primary btn-small" type="button">⛶ Pantalla Completa (TV)</button>
+          <button id="closeVideoModalBtn" class="btn btn-danger btn-small" type="button">✖ Minimizar (Sigue Sonando)</button>
+        </div>
+      </div>
+      <div id="videoStageBox" class="video-stage-box">
+        <video id="mainAudioElement" class="video-karaoke-player" crossorigin="anonymous" playsinline controls></video>
+      </div>
     </div>
   </div>
 

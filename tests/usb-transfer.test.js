@@ -134,3 +134,86 @@ test('maneja error de disco lleno (QuotaExceededError) al importar USB con mensa
   assert.equal(report.details.length, 1);
   assert.match(report.details[0].message, /espacio|disco/i);
 });
+
+function makeValidMp4() {
+  const enc = new TextEncoder();
+  const ftyp = new Uint8Array([
+    0x00, 0x00, 0x00, 0x18,
+    ...enc.encode('ftyp'),
+    ...enc.encode('mp42'),
+    0x00, 0x00, 0x00, 0x00,
+    ...enc.encode('mp42'),
+    ...enc.encode('isom'),
+  ]);
+  const moov = new Uint8Array(120);
+  moov[3] = 120;
+  moov.set(enc.encode('moov'), 4);
+  const out = new Uint8Array(ftyp.length + moov.length);
+  out.set(ftyp, 0);
+  out.set(moov, ftyp.length);
+  return out;
+}
+
+test('importa y exporta videos completos de Karaoke .mp4 desde y hacia memoria USB conservando el formato mp4', async () => {
+  const mp4Bytes = makeValidMp4();
+  const fakeRootHandle = {
+    async *values() {
+      yield {
+        kind: 'file',
+        name: 'Los Costeños - El Ahuate Karaoke.mp4',
+        getFile: async () => new Blob([mp4Bytes], { type: 'video/mp4' }),
+      };
+      yield {
+        kind: 'file',
+        name: 'Banda - Otro Karaoke.webm',
+        getFile: async () => new Blob([mp4Bytes], { type: 'video/webm' }),
+      };
+    },
+  };
+
+  const collected = await collectEntriesFromDirectoryHandle(fakeRootHandle);
+  assert.equal(collected.length, 2);
+
+  const db = createLibraryDB({ memoryOnly: true });
+  await db.init();
+  const report = await importFilesFromUsb({
+    entries: [collected[0]],
+    db,
+    isOnline: false,
+  });
+
+  assert.equal(report.imported, 1);
+  assert.equal(report.blocked, 0);
+
+  const saved = await db.listSongs();
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].format, 'mp4');
+  assert.equal(saved[0].mediaType, 'video');
+  assert.equal(saved[0].mimeType, 'video/mp4');
+  assert.equal(buildSafeExportFileName(saved[0]), 'Los Costeños - El Ahuate Karaoke.mp4');
+
+  const writtenFiles = new Map();
+  const fakeDirHandle = {
+    async getFileHandle(fileName) {
+      return {
+        async createWritable() {
+          let buf = null;
+          return {
+            async write(data) { buf = data; },
+            async close() { writtenFiles.set(fileName, buf); },
+          };
+        },
+      };
+    },
+  };
+
+  const expRes = await exportSongsToDirectoryHandle({
+    songs: [saved[0]],
+    db,
+    dirHandle: fakeDirHandle,
+  });
+  assert.equal(expRes.exported, 1);
+  assert.ok(writtenFiles.has('Los Costeños - El Ahuate Karaoke.mp4'));
+  const exportedBytes = new Uint8Array(await writtenFiles.get('Los Costeños - El Ahuate Karaoke.mp4').arrayBuffer());
+  assert.deepEqual(Array.from(exportedBytes), Array.from(mp4Bytes));
+});

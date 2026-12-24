@@ -4,7 +4,14 @@ const FORMAT_TO_MIME = {
   ogg: 'audio/ogg',
   flac: 'audio/flac',
   m4a: 'audio/mp4',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
 };
+
+export function isVideoSong(song) {
+  const fmt = String(song?.format || '').toLowerCase();
+  return song?.mediaType === 'video' || fmt === 'mp4' || fmt === 'webm';
+}
 
 function normalizeText(str) {
   return String(str || '')
@@ -169,6 +176,7 @@ export function createLibraryDB(options = {}) {
       genre: String(genre || 'Banda').trim(),
       group: group !== undefined ? String(group).trim() : cleanGroupNameFromArtist(artist),
       format: cleanFormat,
+      mediaType: (cleanFormat === 'mp4' || cleanFormat === 'webm') ? 'video' : 'audio',
       mimeType,
       sha256: String(sha256 || ''),
       sizeBytes: blob.size,

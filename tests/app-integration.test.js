@@ -28,6 +28,11 @@ test('index.html, manifest.webmanifest y sw.js usan rutas relativas para GitHub 
   assert.equal(manifest.short_name, 'Junior Sound', 'manifest.short_name debe ser Junior Sound');
   assert.ok(!html.includes('quickPresetsContainer'), 'No debe existir quickPresetsContainer');
   assert.ok(!html.includes('Búsqueda rápida con 1 clic'), 'No debe mostrarse Búsqueda rápida con 1 clic');
+  assert.ok(html.includes('videoDownloadModeGroup'), 'Debe existir #videoDownloadModeGroup');
+  assert.ok(html.includes('videoKaraokeModal'), 'Debe existir #videoKaraokeModal');
+  assert.ok(html.includes('openVideoModalBtn'), 'Debe existir #openVideoModalBtn');
+  assert.ok(html.includes('videoFullscreenBtn'), 'Debe existir #videoFullscreenBtn');
+  assert.ok(html.includes('<video id="mainAudioElement"'), '#mainAudioElement debe ser una etiqueta <video>');
 });
 
 test('index.html inicia sin errores en el navegador, crea pista de prueba offline, ejecuta autoprueba antivirus y alterna Karaoke/EQ', async () => {
@@ -112,7 +117,16 @@ test('index.html inicia sin errores en el navegador, crea pista de prueba offlin
     assert.ok(doc.getElementById('fsAdvanceLyricsBtn'), 'Debe existir #fsAdvanceLyricsBtn');
     doc.getElementById('openFullscreenLyricsBtn').click();
     assert.ok(!doc.getElementById('fullscreenLyricsModal').classList.contains('hidden'), 'El modal de Karaoke debe abrirse');
-    assert.equal(runtimeErrors.length, 0, `Errores JS al abrir Karaoke: ${runtimeErrors.join('; ')}`);
+    doc.getElementById('closeFullscreenLyricsBtn').click();
+
+    // Verificar que #mainAudioElement es <video> y probar selector de modo Video Completo MP4
+    assert.equal(doc.getElementById('mainAudioElement').tagName, 'VIDEO');
+    doc.querySelector('[data-tab="tab-download"]').click();
+    const videoModeBtn = doc.querySelector('#videoDownloadModeGroup [data-video-mode="video"]');
+    assert.ok(videoModeBtn, 'Debe existir el botón de modo Video Completo');
+    videoModeBtn.click();
+    assert.match(doc.getElementById('extractVideoUrlBtn').textContent, /Video Completo/i);
+    assert.equal(runtimeErrors.length, 0, `Errores JS al abrir Karaoke o cambiar modo Video: ${runtimeErrors.join('; ')}`);
   } finally {
     iframe.remove();
   }

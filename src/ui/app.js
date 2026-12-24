@@ -4,6 +4,7 @@ import {
 import {
   createLibraryDB,
   resolveSongGroup,
+  isVideoSong,
 } from '../storage/library-db.js';
 import {
   collectEntriesFromDirectoryHandle,
@@ -26,6 +27,7 @@ import {
   checkLocalHelperHealth,
   extractSongViaLocalHelper,
   extractAudioFromVideoBytes,
+  saveFullVideoBytes,
 } from '../audio/video-to-audio.js';
 import {
   parseSyncedOrPlainLyrics,
@@ -48,7 +50,7 @@ import {
   createPwaInstallHelper,
 } from '../pwa/updater.js';
 
-const APP_VERSION = '1.3.2';
+const APP_VERSION = '1.4.0';
 
 const SONG_GENRE_OPTIONS = [
   { value: 'Banda', label: '🎺 Banda' },
@@ -112,7 +114,8 @@ async function initSonideroApp() {
   controller.setCrossfadeSec(savedCrossfade);
   let customHashEndpoint = await db.getSetting('customHashEndpoint', '');
   let localHelperUrl = await db.getSetting('localHelperUrl', DEFAULT_LOCAL_HELPER_URL);
-  let helperState = { online: false, ytDlpAvailable: false, ffmpegAvailable: false };
+  let helperState = { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false };
+  let videoDownloadMode = 'audio';
 
   // Audio y Web Audio Graph (se inicializa al primer gesto del usuario)
   const audioEl = document.getElementById('mainAudioElement');
@@ -148,8 +151,35 @@ async function initSonideroApp() {
     return audioCtx;
   }
 
-  // Decodificador aislado real para validar integridad del audio antes de admitirlo
-  async function browserDecodeValidator(cleanBytes) {
+  // Decodificador aislado real para validar integridad del audio/video antes de admitirlo
+  async function browserDecodeValidator(cleanBytes, format = '') {
+    const cleanFmt = String(format || '').toLowerCase();
+    if (cleanFmt === 'mp4' || cleanFmt === 'webm') {
+      if (typeof document === 'undefined' || !globalThis.URL?.createObjectURL) return true;
+      const mime = cleanFmt === 'webm' ? 'video/webm' : 'video/mp4';
+      const probeUrl = URL.createObjectURL(new Blob([cleanBytes], { type: mime }));
+      const probeVideo = document.createElement('video');
+      probeVideo.preload = 'metadata';
+      probeVideo.muted = true;
+      try {
+        return await new Promise((resolve) => {
+          const timer = setTimeout(() => resolve(true), 5000);
+          probeVideo.onloadedmetadata = () => {
+            clearTimeout(timer);
+            resolve(Number.isFinite(probeVideo.duration) ? probeVideo.duration > 0.05 : true);
+          };
+          probeVideo.onerror = () => {
+            clearTimeout(timer);
+            resolve(false);
+          };
+          probeVideo.src = probeUrl;
+        });
+      } finally {
+        probeVideo.removeAttribute('src');
+        URL.revokeObjectURL(probeUrl);
+      }
+    }
+
     const OfflineCtx = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
     if (!OfflineCtx) return true;
     try {
@@ -308,6 +338,27 @@ async function initSonideroApp() {
     };
 
     syncLyricsEditorForSong(full);
+
+    const isVideo = isVideoSong(full);
+    const openVideoBtn = document.getElementById('openVideoModalBtn');
+    const videoModal = document.getElementById('videoKaraokeModal');
+    const videoModalTitle = document.getElementById('videoModalTitle');
+    if (openVideoBtn) openVideoBtn.classList.toggle('hidden', !isVideo);
+    if (videoModalTitle) {
+      videoModalTitle.textContent = isVideo
+        ? `🎬 ${full.title} — ${full.artist}`
+        : '🎬 Video Karaoke';
+    }
+    if (isVideo) {
+      document.getElementById('fullscreenLyricsModal')?.classList.add('hidden');
+      videoModal?.classList.remove('hidden');
+    } else {
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
+      }
+      videoModal?.classList.add('hidden');
+    }
+
     renderLibraryList();
     renderQueueList();
   }
@@ -586,11 +637,13 @@ async function initSonideroApp() {
     container.innerHTML = songs.map((song) => {
       const songGroup = resolveSongGroup(song);
       const normSongGroup = normalizeGroupKey(songGroup);
+      const isVideo = isVideoSong(song);
       return `
       <div class="song-card ${song.id === currentId ? 'playing-now' : ''}" data-song-id="${escapeHtml(song.id)}">
         <div class="song-meta">
-          <div class="song-title">${song.favorite ? '⭐ ' : ''}${escapeHtml(song.title)}</div>
+          <div class="song-title">${song.favorite ? '⭐ ' : ''}${isVideo ? '🎬 ' : ''}${escapeHtml(song.title)}</div>
           <div class="song-sub">
+            ${isVideo ? '<span class="mini-badge badge-video">🎬 VIDEO</span> ' : ''}
             ${escapeHtml(song.artist)}
             ${songGroup ? ` • 👥 <strong>${escapeHtml(songGroup)}</strong>` : ''}
             • <strong>${escapeHtml(song.genre)}</strong>
@@ -615,7 +668,9 @@ async function initSonideroApp() {
             <option value="__NEW__">➕ Crear nuevo grupo...</option>
           </select>
           <button class="btn btn-secondary btn-small act-fav" type="button" title="Marcar favorita">${song.favorite ? '💛' : '⭐'}</button>
-          <button class="btn btn-secondary btn-small act-lyrics" type="button">🎤 Letra</button>
+          ${isVideo
+            ? '<button class="btn btn-accent btn-small act-video" type="button">📺 Video</button>'
+            : '<button class="btn btn-secondary btn-small act-lyrics" type="button">🎤 Letra</button>'}
           <button class="btn btn-danger btn-small act-delete" type="button" title="Borrar canción">🗑️</button>
         </div>
       </div>
@@ -674,10 +729,23 @@ async function initSonideroApp() {
         await db.updateSongMeta(song.id, { favorite: !song.favorite });
         renderLibraryList();
       });
-      card.querySelector('.act-lyrics').addEventListener('click', () => {
-        syncLyricsEditorForSong(song);
-        document.querySelector('[data-tab="tab-karaoke-eq"]').click();
-      });
+      const lyricsBtn = card.querySelector('.act-lyrics');
+      if (lyricsBtn) {
+        lyricsBtn.addEventListener('click', () => {
+          syncLyricsEditorForSong(song);
+          document.querySelector('[data-tab="tab-karaoke-eq"]').click();
+        });
+      }
+      const videoBtn = card.querySelector('.act-video');
+      if (videoBtn) {
+        videoBtn.addEventListener('click', async () => {
+          if (controller.getState().currentSong?.id === song.id) {
+            document.getElementById('videoKaraokeModal')?.classList.remove('hidden');
+          } else {
+            await attemptPlaySong(song, false);
+          }
+        });
+      }
       card.querySelector('.act-delete').addEventListener('click', async () => {
         if (window.confirm(`¿Seguro que deseas borrar "${song.title}" de tu computadora?`)) {
           await db.deleteSong(song.id);
@@ -927,10 +995,15 @@ async function initSonideroApp() {
       badge.classList.toggle('offline', !(helperState.online && helperState.ytDlpAvailable));
 
       if (helperState.online && helperState.ytDlpAvailable) {
-        badge.textContent = helperState.ffmpegAvailable
-          ? '🟢 Auxiliar de Windows conectado (YouTube MP3 + Letra)'
-          : '🟢 Auxiliar conectado (M4A + Letra — instala FFmpeg para MP3)';
-        hint.textContent = 'Listo: pega un link de YouTube o video público para extraer su audio y letra con revisión antivirus automática.';
+        if (helperState.supportsVideo) {
+          badge.textContent = helperState.ffmpegAvailable
+            ? '🟢 Auxiliar de Windows conectado (Audio MP3 y Video MP4)'
+            : '🟢 Auxiliar conectado (Audio y Video — instala FFmpeg para mejor calidad)';
+          hint.textContent = 'Listo: pega un link de YouTube o video público. Elige "Video Completo (MP4)" para Karaoke con letra en pantalla o "Solo Audio (MP3)".';
+        } else {
+          badge.textContent = '🟢 Auxiliar conectado (Reinicia auxiliar para Video MP4)';
+          hint.textContent = 'Ya funciona para Audio MP3. Para bajar videos completos MP4, cierra la ventana del Auxiliar y vuelve a abrir "herramienta-windows/iniciar_auxiliar.bat".';
+        }
       } else if (helperState.online && !helperState.ytDlpAvailable) {
         badge.textContent = '🟠 Auxiliar encendido, falta instalar yt-dlp';
         hint.textContent = 'Abre herramienta-windows/INSTRUCCIONES_WINDOWS.md para instalar yt-dlp y ffmpeg en 1 paso.';
@@ -962,6 +1035,33 @@ async function initSonideroApp() {
     );
   });
 
+  function syncVideoModeUI() {
+    const isVideoMode = videoDownloadMode === 'video';
+    document.querySelectorAll('#videoDownloadModeGroup .pill-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.videoMode === videoDownloadMode);
+    });
+    const urlBtn = document.getElementById('extractVideoUrlBtn');
+    const localBtn = document.getElementById('extractLocalVideoBtn');
+    if (urlBtn) {
+      urlBtn.textContent = isVideoMode
+        ? '🎬 Descargar Video Completo MP4 (Antivirus)'
+        : '🎵 Extraer Audio y Letra (Antivirus)';
+    }
+    if (localBtn) {
+      localBtn.textContent = isVideoMode
+        ? '📁 Guardar Video Completo de mi Compu / USB'
+        : '📁 Sacar Audio de un Video de mi Compu / USB';
+    }
+  }
+
+  document.querySelectorAll('#videoDownloadModeGroup .pill-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      videoDownloadMode = btn.dataset.videoMode === 'video' ? 'video' : 'audio';
+      syncVideoModeUI();
+    });
+  });
+  syncVideoModeUI();
+
   document.getElementById('extractVideoUrlBtn').addEventListener('click', async () => {
     const rawUrl = document.getElementById('videoUrlInput').value.trim();
     const customTitle = document.getElementById('videoUrlTitleInput').value.trim();
@@ -978,9 +1078,13 @@ async function initSonideroApp() {
 
     btn.disabled = true;
     progressCard.classList.remove('hidden');
-    titleEl.textContent = 'Procesando enlace de video...';
+    titleEl.textContent = videoDownloadMode === 'video'
+      ? 'Descargando video completo (MP4)...'
+      : 'Procesando enlace de video...';
     fillEl.style.width = '10%';
-    subEl.textContent = 'Preparando extracción segura...';
+    subEl.textContent = videoDownloadMode === 'video'
+      ? 'Preparando descarga de video Karaoke...'
+      : 'Preparando extracción segura...';
 
     const onProgress = (p) => {
       fillEl.style.width = `${p.percent || 30}%`;
@@ -995,19 +1099,33 @@ async function initSonideroApp() {
         if (!resp.ok) throw new Error('DOWNLOAD_FAILED');
         const buf = new Uint8Array(await resp.arrayBuffer());
         const fileName = rawUrl.split('?')[0].split('/').pop() || 'video.mp4';
-        outcome = await extractAudioFromVideoBytes({
-          videoBytes: buf,
-          fileName,
-          customTitle,
-          db,
-          blockedHashes,
-          onlineHashChecker: optionalOnlineHashChecker,
-          onProgress,
-        });
+        if (videoDownloadMode === 'video') {
+          outcome = await saveFullVideoBytes({
+            videoBytes: buf,
+            fileName,
+            customTitle,
+            db,
+            blockedHashes,
+            onlineHashChecker: optionalOnlineHashChecker,
+            decodeValidator: browserDecodeValidator,
+            onProgress,
+          });
+        } else {
+          outcome = await extractAudioFromVideoBytes({
+            videoBytes: buf,
+            fileName,
+            customTitle,
+            db,
+            blockedHashes,
+            onlineHashChecker: optionalOnlineHashChecker,
+            onProgress,
+          });
+        }
       } else if (isVideoPlatformUrl(rawUrl) || helperState.online) {
         outcome = await extractSongViaLocalHelper({
           url: rawUrl,
           customTitle,
+          mode: videoDownloadMode,
           helperUrl: localHelperUrl,
           db,
           blockedHashes,
@@ -1064,21 +1182,34 @@ async function initSonideroApp() {
     const fillEl = document.getElementById('downloadProgressFill');
     const subEl = document.getElementById('downloadProgressSub');
     progressCard.classList.remove('hidden');
-    titleEl.textContent = `Sacando audio de: "${file.name}"`;
+    titleEl.textContent = videoDownloadMode === 'video'
+      ? `Guardando video completo: "${file.name}"`
+      : `Sacando audio de: "${file.name}"`;
     fillEl.style.width = '20%';
 
     const videoBytes = new Uint8Array(await file.arrayBuffer());
-    const outcome = await extractAudioFromVideoBytes({
-      videoBytes,
-      fileName: file.name,
-      db,
-      blockedHashes,
-      onlineHashChecker: optionalOnlineHashChecker,
-      onProgress: (p) => {
-        fillEl.style.width = `${p.percent || 50}%`;
-        subEl.textContent = p.phase;
-      },
-    });
+    const onProgress = (p) => {
+      fillEl.style.width = `${p.percent || 50}%`;
+      subEl.textContent = p.phase;
+    };
+    const outcome = videoDownloadMode === 'video'
+      ? await saveFullVideoBytes({
+        videoBytes,
+        fileName: file.name,
+        db,
+        blockedHashes,
+        onlineHashChecker: optionalOnlineHashChecker,
+        decodeValidator: browserDecodeValidator,
+        onProgress,
+      })
+      : await extractAudioFromVideoBytes({
+        videoBytes,
+        fileName: file.name,
+        db,
+        blockedHashes,
+        onlineHashChecker: optionalOnlineHashChecker,
+        onProgress,
+      });
 
     if (outcome.ok) {
       fillEl.style.width = '100%';
@@ -1311,6 +1442,40 @@ async function initSonideroApp() {
     document.getElementById('fullscreenLyricsModal').classList.add('hidden');
   });
 
+  // Controles del modal de Video Karaoke (MP4 / WebM)
+  document.getElementById('openVideoModalBtn').addEventListener('click', () => {
+    document.getElementById('fullscreenLyricsModal').classList.add('hidden');
+    document.getElementById('videoKaraokeModal').classList.remove('hidden');
+  });
+
+  document.getElementById('closeVideoModalBtn').addEventListener('click', () => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    }
+    document.getElementById('videoKaraokeModal').classList.add('hidden');
+  });
+
+  document.getElementById('videoFullscreenBtn').addEventListener('click', () => {
+    const stageBox = document.getElementById('videoStageBox');
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+      return;
+    }
+    if (stageBox?.requestFullscreen) {
+      stageBox.requestFullscreen().catch(() => {
+        audioEl.requestFullscreen?.().catch(() => {});
+      });
+    } else if (audioEl.requestFullscreen) {
+      audioEl.requestFullscreen().catch(() => {});
+    }
+  });
+
+  document.getElementById('videoKaraokeVoiceBtn').addEventListener('click', () => {
+    ensureAudioEngine();
+    const st = controller.getState();
+    controller.setKaraoke(!st.karaokeEnabled, st.karaokeIntensity);
+  });
+
   document.getElementById('fsFontBiggerBtn').addEventListener('click', () => {
     fsLyricsFontRem = Math.min(4.2, fsLyricsFontRem + 0.3);
     document.getElementById('fsLyricsContent').style.fontSize = `${fsLyricsFontRem}rem`;
@@ -1452,8 +1617,12 @@ async function initSonideroApp() {
         const handles = await window.showOpenFilePicker({
           multiple: true,
           types: [{
-            description: 'Archivos de Música',
-            accept: { 'audio/*': ['.mp3', '.wav', '.ogg', '.flac', '.m4a'] },
+            description: 'Archivos de Música y Video Karaoke',
+            accept: {
+              'audio/*': ['.mp3', '.wav', '.ogg', '.flac', '.m4a'],
+              'video/mp4': ['.mp4'],
+              'video/webm': ['.webm'],
+            },
           }],
         });
         const entries = handles.map((h) => ({
@@ -1516,7 +1685,7 @@ async function initSonideroApp() {
     wrapper.innerHTML = songs.map((s) => `
       <label class="usb-check-row">
         <input type="checkbox" value="${escapeHtml(s.id)}" checked>
-        <span><strong>${escapeHtml(s.title)}</strong> — ${escapeHtml(s.artist)} (${escapeHtml(s.genre)})</span>
+        <span><strong>${isVideoSong(s) ? '🎬 ' : ''}${escapeHtml(s.title)}</strong> — ${escapeHtml(s.artist)} (${escapeHtml(s.genre)})</span>
       </label>
     `).join('');
   }
@@ -1655,6 +1824,15 @@ async function initSonideroApp() {
     kBtn.textContent = st.karaokeEnabled
       ? `🟢 MODO KARAOKE: ENCENDIDO (Nivel ${st.karaokeIntensity.toUpperCase()} — Tuba protegida)`
       : '🎤 MODO KARAOKE: APAGADO (Pulsa para encender)';
+
+    const videoVoiceBtn = document.getElementById('videoKaraokeVoiceBtn');
+    if (videoVoiceBtn) {
+      videoVoiceBtn.classList.toggle('btn-success', st.karaokeEnabled);
+      videoVoiceBtn.classList.toggle('btn-secondary', !st.karaokeEnabled);
+      videoVoiceBtn.textContent = st.karaokeEnabled
+        ? '🎤 Quitar Voz: ENCENDIDO'
+        : '🎤 Quitar Voz: APAGADO';
+    }
 
     document.querySelectorAll('#karaokeIntensityGroup .pill-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.intensity === st.karaokeIntensity);

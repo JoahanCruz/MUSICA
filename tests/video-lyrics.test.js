@@ -11,7 +11,27 @@ import {
   audioBufferToWavBytes,
   checkLocalHelperHealth,
   extractSongViaLocalHelper,
+  saveFullVideoBytes,
 } from '../src/audio/video-to-audio.js';
+
+function makeValidMp4() {
+  const enc = new TextEncoder();
+  const ftyp = new Uint8Array([
+    0x00, 0x00, 0x00, 0x18,
+    ...enc.encode('ftyp'),
+    ...enc.encode('mp42'),
+    0x00, 0x00, 0x00, 0x00,
+    ...enc.encode('mp42'),
+    ...enc.encode('isom'),
+  ]);
+  const moov = new Uint8Array(120);
+  moov[3] = 120;
+  moov.set(enc.encode('moov'), 4);
+  const out = new Uint8Array(ftyp.length + moov.length);
+  out.set(ftyp, 0);
+  out.set(moov, ftyp.length);
+  return out;
+}
 
 function makeValidMp3() {
   const frameLen = 417;
@@ -173,4 +193,100 @@ test('extrae audio y letra mediante el Auxiliar de Windows, usa LRCLIB si faltan
   assert.equal(blockedRes.ok, false);
   assert.equal(blockedRes.status, 'blocked');
   assert.equal((await db.listSongs()).length, 2);
+});
+
+test('descarga video completo MP4 desde el Auxiliar v1.1.0, avisa si el Auxiliar es antiguo y guarda video local MP4 con antivirus', async () => {
+  const db = createLibraryDB({ memoryOnly: true });
+  await db.init();
+  const validMp4 = makeValidMp4();
+
+  // 1) Health check reporta supportsVideo
+  const health = await checkLocalHelperHealth({
+    helperUrl: 'http://127.0.0.1:47821',
+    fetchImpl: async () => new Response(JSON.stringify({
+      ok: true,
+      ytDlpAvailable: true,
+      ffmpegAvailable: true,
+      supportsVideo: true,
+      version: '1.1.0',
+    }), { status: 200 }),
+  });
+  assert.equal(health.supportsVideo, true);
+
+  // 2) Modo video envía mode: "video", descarga bytes desde /media/<token> y guarda como video mp4
+  let postedBody = null;
+  const videoRes = await extractSongViaLocalHelper({
+    url: 'https://www.youtube.com/watch?v=karaoke123',
+    mode: 'video',
+    helperUrl: 'http://127.0.0.1:47821',
+    db,
+    fetchImpl: async (u, opts) => {
+      if (String(u).includes('/extract')) {
+        postedBody = JSON.parse(opts.body);
+        return new Response(JSON.stringify({
+          ok: true,
+          mode: 'video',
+          mediaType: 'video',
+          title: 'El Ahuate Karaoke',
+          artist: 'Banda Los Costeños',
+          format: 'mp4',
+          durationSec: 230,
+          lyrics: '',
+          lyricsLrc: '',
+          sizeBytes: validMp4.byteLength,
+          mediaPath: '/media/tok1234567890abcdef',
+        }), { status: 200 });
+      }
+      if (String(u).endsWith('/media/tok1234567890abcdef')) {
+        return new Response(validMp4, { status: 200, headers: { 'Content-Type': 'video/mp4' } });
+      }
+      return new Response('[]', { status: 200 });
+    },
+  });
+
+  assert.equal(postedBody.mode, 'video');
+  assert.equal(videoRes.ok, true);
+  assert.equal(videoRes.song.format, 'mp4');
+  assert.equal(videoRes.song.mediaType, 'video');
+  assert.equal(videoRes.song.mimeType, 'video/mp4');
+  assert.match(videoRes.userMessage, /video/i);
+
+  // 3) Si el auxiliar es versión anterior (sin mediaPath y responde mp3) avisa claramente en español
+  const outdatedRes = await extractSongViaLocalHelper({
+    url: 'https://www.youtube.com/watch?v=old123',
+    mode: 'video',
+    helperUrl: 'http://127.0.0.1:47821',
+    db,
+    fetchImpl: async () => new Response(JSON.stringify({
+      ok: true,
+      title: 'Solo Audio Viejo',
+      artist: 'Banda',
+      format: 'mp3',
+      audioBase64: bytesToBase64(makeValidMp3()),
+    }), { status: 200 }),
+  });
+  assert.equal(outdatedRes.ok, false);
+  assert.equal(outdatedRes.status, 'helper_outdated');
+  assert.match(outdatedRes.userMessage, /auxiliar/i);
+
+  // 4) saveFullVideoBytes guarda MP4 local válido y bloquea MZ falso
+  const anotherMp4 = validMp4.slice();
+  anotherMp4[anotherMp4.length - 1] = 0x77;
+  const savedLocal = await saveFullVideoBytes({
+    videoBytes: anotherMp4,
+    fileName: 'Cumbia_Karaoke.mp4',
+    db,
+  });
+  assert.equal(savedLocal.ok, true);
+  assert.equal(savedLocal.song.format, 'mp4');
+  assert.equal(savedLocal.song.mediaType, 'video');
+
+  const fakeVirus = new Uint8Array([0x4d, 0x5a, 0x90, 0x00, ...new Array(60).fill(0x41)]);
+  const blockedLocal = await saveFullVideoBytes({
+    videoBytes: fakeVirus,
+    fileName: 'Trampa_Karaoke.mp4',
+    db,
+  });
+  assert.equal(blockedLocal.ok, false);
+  assert.equal(blockedLocal.status, 'blocked');
 });

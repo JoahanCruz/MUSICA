@@ -88,3 +88,60 @@ test('bloquea archivo por huella SHA-256 en lista negra o verificador online', a
   });
   assert.equal(resOnline.status, 'blocked');
 });
+
+function buildMinimalFtypBox(brand = 'mp42', payloadSize = 128) {
+  const enc = new TextEncoder();
+  const ftyp = new Uint8Array([
+    0x00, 0x00, 0x00, 0x18,
+    ...enc.encode('ftyp'),
+    ...enc.encode(brand),
+    0x00, 0x00, 0x00, 0x00,
+    ...enc.encode(brand),
+    ...enc.encode('isom'),
+  ]);
+  const moovSize = 8 + payloadSize;
+  const moov = new Uint8Array(moovSize);
+  moov[0] = (moovSize >> 24) & 0xff;
+  moov[1] = (moovSize >> 16) & 0xff;
+  moov[2] = (moovSize >> 8) & 0xff;
+  moov[3] = moovSize & 0xff;
+  moov.set(enc.encode('moov'), 4);
+  const out = new Uint8Array(ftyp.length + moov.length);
+  out.set(ftyp, 0);
+  out.set(moov, ftyp.length);
+  return out;
+}
+
+test('acepta video MP4 limpio (ftyp + moov) con formato mp4 y bloquea ejecutable MZ o script oculto disfrazado de .mp4', async () => {
+  const mp4 = buildMinimalFtypBox('mp42', 128);
+  const m4a = buildMinimalFtypBox('M4A ', 128);
+  assert.equal(detectAudioFormat(mp4, 'Karaoke_Banda.mp4'), 'mp4');
+  assert.equal(detectAudioFormat(m4a, 'Solo_Audio.m4a'), 'm4a');
+
+  let receivedFormat = null;
+  const resClean = await scanAndSanitizeAudio({
+    fileName: 'Karaoke_Banda.mp4',
+    bytes: mp4,
+    decodeValidator: async (_bytes, fmt) => {
+      receivedFormat = fmt;
+      return true;
+    },
+  });
+  assert.equal(resClean.status, 'clean');
+  assert.equal(resClean.format, 'mp4');
+  assert.equal(receivedFormat, 'mp4');
+
+  const fakeExe = new Uint8Array([0x4d, 0x5a, 0x90, 0x00, ...new TextEncoder().encode('This program cannot be run in DOS mode')]);
+  const resMz = await scanAndSanitizeAudio({ fileName: 'Karaoke.mp4', bytes: fakeExe });
+  assert.equal(resMz.status, 'blocked');
+
+  const scriptPayload = new TextEncoder().encode('<script>powershell -enc AAAA</script>');
+  const dirtyMp4 = new Uint8Array(mp4.length + scriptPayload.length);
+  dirtyMp4.set(mp4, 0);
+  dirtyMp4.set(scriptPayload, mp4.length);
+  const resScript = await scanAndSanitizeAudio({ fileName: 'Karaoke_Sucio.mp4', bytes: dirtyMp4 });
+  assert.equal(resScript.status, 'blocked');
+
+  const resDouble = await scanAndSanitizeAudio({ fileName: 'Karaoke.mp4.exe', bytes: mp4 });
+  assert.equal(resDouble.status, 'blocked');
+});

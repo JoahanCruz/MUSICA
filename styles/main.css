@@ -840,6 +840,10 @@ body {
   margin-top: 12px;
 }
 
+.video-mode-row {
+  margin-bottom: 12px;
+}
+
 /* BARRA FIJA INFERIOR ESTILO STUDIO GLASS */
 .player-bar {
   position: fixed;
@@ -889,6 +893,11 @@ body {
 
 .badge-karaoke {
   background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  color: #ffffff;
+}
+
+.badge-video {
+  background: linear-gradient(135deg, #0ea5e9, #6366f1);
   color: #ffffff;
 }
 
@@ -1036,6 +1045,34 @@ body {
   height: 88vh;
   display: flex;
   flex-direction: column;
+}
+
+.modal-video-karaoke {
+  max-width: 1240px;
+  height: 90vh;
+  background: rgba(6, 10, 20, 0.98);
+}
+
+.video-stage-box {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #02040a;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-color);
+  overflow: hidden;
+  min-height: 0;
+  margin-top: 12px;
+}
+
+.video-karaoke-player {
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  background: #000000;
+  border-radius: var(--radius-md);
 }
 
 .fs-header-row {

@@ -88,7 +88,7 @@ export async function checkLocalHelperHealth({
   timeoutMs = 2500,
 } = {}) {
   if (!fetchImpl) {
-    return { online: false, ytDlpAvailable: false, ffmpegAvailable: false };
+    return { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false };
   }
 
   const base = normalizeHelperUrl(helperUrl);
@@ -97,16 +97,17 @@ export async function checkLocalHelperHealth({
 
   try {
     const resp = await fetchImpl(`${base}/health`, abortCtrl ? { signal: abortCtrl.signal } : undefined);
-    if (!resp.ok) return { online: false, ytDlpAvailable: false, ffmpegAvailable: false };
+    if (!resp.ok) return { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false };
     const data = await resp.json();
     return {
       online: Boolean(data?.ok),
       ytDlpAvailable: Boolean(data?.ytDlpAvailable),
       ffmpegAvailable: Boolean(data?.ffmpegAvailable),
+      supportsVideo: Boolean(data?.supportsVideo),
       version: String(data?.version || ''),
     };
   } catch {
-    return { online: false, ytDlpAvailable: false, ffmpegAvailable: false };
+    return { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false };
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -115,6 +116,7 @@ export async function checkLocalHelperHealth({
 export async function extractSongViaLocalHelper({
   url,
   customTitle = '',
+  mode = 'audio',
   helperUrl = DEFAULT_LOCAL_HELPER_URL,
   db,
   blockedHashes = null,
@@ -128,9 +130,15 @@ export async function extractSongViaLocalHelper({
     return { ok: false, status: 'invalid_url', userMessage: 'Pega primero el enlace de video.' };
   }
 
+  const cleanMode = mode === 'video' ? 'video' : 'audio';
   const base = normalizeHelperUrl(helperUrl);
   if (typeof onProgress === 'function') {
-    onProgress({ phase: 'Extrayendo audio y letra con el Auxiliar de Windows...', percent: 25 });
+    onProgress({
+      phase: cleanMode === 'video'
+        ? 'Bajando video completo (MP4) con el Auxiliar de Windows...'
+        : 'Extrayendo audio y letra con el Auxiliar de Windows...',
+      percent: 25,
+    });
   }
 
   let helperData;
@@ -138,7 +146,7 @@ export async function extractSongViaLocalHelper({
     const resp = await fetchImpl(`${base}/extract`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: targetUrl }),
+      body: JSON.stringify({ url: targetUrl, mode: cleanMode }),
     });
 
     const json = await resp.json().catch(() => null);
@@ -159,28 +167,65 @@ export async function extractSongViaLocalHelper({
     };
   }
 
-  if (typeof onProgress === 'function') {
-    onProgress({ phase: 'Revisando que el audio esté libre de virus...', percent: 70 });
-  }
-
-  let audioBytes;
-  try {
-    audioBytes = base64ToUint8Array(helperData.audioBase64);
-  } catch {
+  const returnedExt = String(helperData.format || (cleanMode === 'video' ? 'mp4' : 'mp3')).toLowerCase();
+  if (
+    cleanMode === 'video' &&
+    !helperData.mediaPath &&
+    returnedExt !== 'mp4' &&
+    returnedExt !== 'webm'
+  ) {
     return {
       ok: false,
-      status: 'decode_error',
-      userMessage: 'No se pudo reconstruir el audio enviado por el Auxiliar de Windows.',
+      status: 'helper_outdated',
+      userMessage:
+        'Tu Auxiliar de Windows todavía está en una versión anterior que solo saca audio. Cierra la ventana del Auxiliar (o reinicia la compu) y vuelve a abrir "herramienta-windows/iniciar_auxiliar.bat" para descargar videos completos.',
     };
   }
 
-  const title = String(customTitle || helperData.title || 'Canción desde Video').trim();
+  let mediaBytes;
+  if (helperData.mediaPath) {
+    if (typeof onProgress === 'function') {
+      onProgress({ phase: 'Descargando video completo del Auxiliar de Windows...', percent: 55 });
+    }
+    try {
+      const mediaResp = await fetchImpl(`${base}${helperData.mediaPath}`);
+      if (!mediaResp.ok) throw new Error('MEDIA_FETCH_FAILED');
+      mediaBytes = new Uint8Array(await mediaResp.arrayBuffer());
+    } catch {
+      return {
+        ok: false,
+        status: 'helper_error',
+        userMessage: 'No se pudo recibir el video completo desde el Auxiliar de Windows.',
+      };
+    }
+  } else {
+    try {
+      mediaBytes = base64ToUint8Array(helperData.audioBase64);
+    } catch {
+      return {
+        ok: false,
+        status: 'decode_error',
+        userMessage: 'No se pudo reconstruir el audio enviado por el Auxiliar de Windows.',
+      };
+    }
+  }
+
+  if (typeof onProgress === 'function') {
+    onProgress({
+      phase: cleanMode === 'video'
+        ? 'Revisando que el video esté libre de virus...'
+        : 'Revisando que el audio esté libre de virus...',
+      percent: 72,
+    });
+  }
+
+  const title = String(customTitle || helperData.title || (cleanMode === 'video' ? 'Video Karaoke' : 'Canción desde Video')).trim();
   const artist = String(helperData.artist || 'Video Extraído').trim();
-  const ext = String(helperData.format || 'mp3').toLowerCase();
+  const ext = returnedExt;
 
   const verdict = await scanAndSanitizeAudio({
     fileName: `${title}.${ext}`.replace(/[\\/]/g, '_'),
-    bytes: audioBytes,
+    bytes: mediaBytes,
     isOnline: true,
     blockedHashes,
     onlineHashChecker,
@@ -197,7 +242,7 @@ export async function extractSongViaLocalHelper({
     ? 'con letra sincronizada del video'
     : (lyrics ? 'con letra del video' : '');
 
-  if (!lyricsLrc) {
+  if (cleanMode !== 'video' && !lyricsLrc) {
     if (typeof onProgress === 'function') {
       onProgress({ phase: 'Buscando la letra sincronizada para Karaoke...', percent: 88 });
     }
@@ -226,13 +271,13 @@ export async function extractSongViaLocalHelper({
       durationSec: Number(helperData.durationSec) || 0,
       lyrics,
       lyricsLrc,
-      source: 'video_helper',
+      source: cleanMode === 'video' ? 'video_helper_full' : 'video_helper',
     });
   } catch {
     return {
       ok: false,
       status: 'storage_full',
-      userMessage: 'No se pudo guardar la canción porque el disco de tu computadora ya no tiene espacio libre.',
+      userMessage: 'No se pudo guardar el archivo porque el disco de tu computadora ya no tiene espacio libre.',
     };
   }
 
@@ -245,13 +290,16 @@ export async function extractSongViaLocalHelper({
     };
   }
 
+  const isSavedVideo = verdict.format === 'mp4' || verdict.format === 'webm';
   return {
     ok: true,
     status: verdict.status,
     song: saveRes.song,
-    userMessage: lyricsNote
-      ? `"${saveRes.song.title}" guardada (${lyricsNote}) y revisada contra virus.`
-      : `"${saveRes.song.title}" revisada contra virus y guardada. Sin letra automática disponible.`,
+    userMessage: isSavedVideo
+      ? `Video Karaoke "${saveRes.song.title}" guardado y revisado contra virus. ¡Listo para ver en pantalla o pasar a USB!`
+      : (lyricsNote
+        ? `"${saveRes.song.title}" guardada (${lyricsNote}) y revisada contra virus.`
+        : `"${saveRes.song.title}" revisada contra virus y guardada. Sin letra automática disponible.`),
   };
 }
 
@@ -356,5 +404,71 @@ export async function extractAudioFromVideoBytes({
     userMessage: saveRes.duplicate
       ? `"${saveRes.song.title}" ya estaba guardada en tu biblioteca.`
       : `"${saveRes.song.title}" extraída del video, revisada contra virus y guardada.`,
+  };
+}
+
+export async function saveFullVideoBytes({
+  videoBytes,
+  fileName,
+  customTitle = '',
+  db,
+  blockedHashes = null,
+  onlineHashChecker = null,
+  decodeValidator = null,
+  onProgress = null,
+}) {
+  if (typeof onProgress === 'function') {
+    onProgress({ phase: 'Revisando que el video esté libre de virus...', percent: 65 });
+  }
+
+  const rawName = String(fileName || 'video_karaoke.mp4').trim();
+  const extMatch = rawName.match(/\.(mp4|webm|m4v)$/i);
+  const ext = extMatch ? extMatch[1].toLowerCase() : 'mp4';
+  const guessedTitle = String(
+    customTitle || rawName.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/_/g, ' ')
+  ).trim() || 'Video Karaoke';
+
+  const verdict = await scanAndSanitizeAudio({
+    fileName: `${guessedTitle}.${ext}`.replace(/[\\/]/g, '_'),
+    bytes: videoBytes,
+    isOnline: Boolean(globalThis.navigator?.onLine),
+    blockedHashes,
+    onlineHashChecker,
+    decodeValidator,
+  });
+
+  if (verdict.status === 'blocked') {
+    return { ok: false, status: 'blocked', userMessage: verdict.userMessage };
+  }
+
+  let saveRes;
+  try {
+    saveRes = await db.addSong({
+      title: guessedTitle,
+      artist: 'Video Karaoke',
+      genre: inferGenreFromText(guessedTitle),
+      format: verdict.format,
+      bytes: verdict.cleanBytes,
+      sha256: verdict.sha256,
+      durationSec: 0,
+      lyrics: '',
+      lyricsLrc: '',
+      source: 'video_file',
+    });
+  } catch {
+    return {
+      ok: false,
+      status: 'storage_full',
+      userMessage: 'No se pudo guardar el video porque el disco de tu computadora ya no tiene espacio libre.',
+    };
+  }
+
+  return {
+    ok: true,
+    status: saveRes.duplicate ? 'duplicate' : verdict.status,
+    song: saveRes.song,
+    userMessage: saveRes.duplicate
+      ? `El video "${saveRes.song.title}" ya estaba guardado en tu biblioteca.`
+      : `Video Karaoke "${saveRes.song.title}" revisado contra virus y guardado completo.`,
   };
 }

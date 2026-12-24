@@ -1,6 +1,8 @@
 # 💻 Auxiliar Local para Windows (Extraer Audio y Letra de YouTube)
 
-Esta carpeta te permite que, en la laptop con Windows de tu familiar, la app **Junior Sound** pueda **pegar enlaces de YouTube** (o de otros sitios compatibles), extraer el audio (`.mp3`) y la **letra sincronizada** para Karaoke, pasar el archivo por el **Escudo Antivirus** y guardarlo en *Mi Música*.
+Esta carpeta te permite que, en la laptop con Windows de tu familiar, la app **Junior Sound** pueda **pegar enlaces de YouTube** (o de otros sitios compatibles), extraer el audio (`.mp3`) y la **letra sincronizada** para Karaoke — **o descargar el video completo (`.mp4` hasta 720p)** para canciones de Karaoke que traen la letra en pantalla — pasar el archivo por el **Escudo Antivirus** y guardarlo en *Mi Música* (y pasarlo completo a memoria USB).
+
+> **Actualización v1.1.0 del Auxiliar (Video Completo MP4):** Si ya tenías instalado el Auxiliar anterior, cierra la ventana del Auxiliar (o reinicia la laptop) y copia la carpeta `herramienta-windows` actualizada para volver a abrir `iniciar_auxiliar.bat` y activar la descarga de videos completos `.mp4`.
 
 ---
 

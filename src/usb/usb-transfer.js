@@ -10,7 +10,7 @@ const IGNORED_USB_DIRS = new Set([
   '__macosx',
 ]);
 
-const AUDIO_EXTENSIONS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a']);
+const AUDIO_EXTENSIONS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'mp4', 'webm']);
 
 function getFileExtension(name) {
   const base = String(name || '').split(/[\\/]/).pop();

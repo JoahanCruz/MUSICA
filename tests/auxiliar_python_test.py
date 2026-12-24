@@ -85,6 +85,8 @@ dicen que nací en El Roble
                 data = json.loads(resp.read().decode("utf-8"))
                 self.assertTrue(data["ok"])
                 self.assertEqual(data["service"], "musica-tio-auxiliar")
+                self.assertEqual(data["version"], "1.1.0")
+                self.assertTrue(data["supportsVideo"])
 
             # Preflight OPTIONS con solicitud de red privada
             opt_req = urllib.request.Request(
@@ -153,6 +155,91 @@ dicen que nací en El Roble
         finally:
             mod.find_binaries = orig_find
             mod.subprocess.run = orig_run
+
+    def test_extract_video_mode_downloads_mp4_and_streams_via_media_endpoint(self):
+        mod = load_helper_module()
+        orig_find = mod.find_binaries
+        orig_run = mod.subprocess.run
+        recorded_cmds = []
+        fake_mp4 = (
+            b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
+            + b"\x00\x00\x00\x10moov\x00\x00\x00\x08mvhd"
+            + b"\x11" * 256
+        )
+
+        def fake_run(cmd, **kwargs):
+            recorded_cmds.append(list(cmd))
+            out_idx = cmd.index("-o") + 1
+            temp_dir = os.path.dirname(cmd[out_idx])
+            with open(os.path.join(temp_dir, "demo_vid.mp4"), "wb") as f:
+                f.write(fake_mp4)
+            with open(os.path.join(temp_dir, "demo_vid.info.json"), "w", encoding="utf-8") as f:
+                json.dump({"title": "Karaoke El Ahuate", "uploader": "Banda Los Costeños", "duration": 215}, f)
+
+            class FakeProc:
+                returncode = 0
+                stdout = ""
+                stderr = ""
+            return FakeProc()
+
+        server = mod.create_server(host="127.0.0.1", port=0)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            mod.find_binaries = lambda: {"yt_dlp": "yt-dlp", "ffmpeg": "C:/ffmpeg/bin/ffmpeg.exe"}
+            mod.subprocess.run = fake_run
+
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/extract",
+                data=json.dumps({
+                    "url": "https://www.youtube.com/watch?v=demo_vid",
+                    "mode": "video",
+                }).encode("utf-8"),
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "Origin": "https://usuario.github.io",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                data = json.loads(resp.read().decode("utf-8"))
+
+            self.assertEqual(len(recorded_cmds), 1)
+            self.assertIn("--merge-output-format", recorded_cmds[0])
+            self.assertIn("mp4", recorded_cmds[0])
+            self.assertNotIn("--extract-audio", recorded_cmds[0])
+
+            self.assertTrue(data["ok"])
+            self.assertEqual(data["mode"], "video")
+            self.assertEqual(data["mediaType"], "video")
+            self.assertEqual(data["format"], "mp4")
+            self.assertEqual(data["title"], "Karaoke El Ahuate")
+            self.assertEqual(data["sizeBytes"], len(fake_mp4))
+            self.assertTrue(data["mediaPath"].startswith("/media/"))
+
+            media_url = f"http://127.0.0.1:{port}{data['mediaPath']}"
+            media_req = urllib.request.Request(
+                media_url,
+                headers={"Origin": "https://usuario.github.io"},
+            )
+            with urllib.request.urlopen(media_req, timeout=5) as mresp:
+                self.assertEqual(mresp.status, 200)
+                self.assertEqual(mresp.headers.get("Content-Type"), "video/mp4")
+                self.assertEqual(mresp.headers.get("Access-Control-Allow-Origin"), "https://usuario.github.io")
+                self.assertEqual(mresp.headers.get("Access-Control-Allow-Private-Network"), "true")
+                self.assertEqual(mresp.read(), fake_mp4)
+
+            # Descarga de un solo uso y limpieza automática
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(media_url, timeout=5)
+            self.assertEqual(ctx.exception.code, 404)
+        finally:
+            mod.find_binaries = orig_find
+            mod.subprocess.run = orig_run
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

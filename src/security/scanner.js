@@ -156,14 +156,51 @@ function readId3v2Length(bytes) {
   return 10 + tagBodyLen + footerLen;
 }
 
-export function detectAudioFormat(bytes) {
+const VIDEO_FTYP_BRANDS = new Set([
+  'isom', 'mp41', 'mp42', 'avc1', 'M4V ', 'MSNV', 'iso2', 'iso5', 'iso6', 'dash',
+]);
+
+function getExtensionLower(name) {
+  const base = String(name || '').split(/[\\/]/).pop();
+  const idx = base.lastIndexOf('.');
+  if (idx <= 0) return '';
+  return base.slice(idx + 1).toLowerCase();
+}
+
+export function detectAudioFormat(bytes, fileName = '') {
   if (!(bytes instanceof Uint8Array) || bytes.length < 12) return null;
   if (startsWithDangerousMagic(bytes)) return null;
+
+  const ext = getExtensionLower(fileName);
 
   if (asciiAt(bytes, 0, 'RIFF') && asciiAt(bytes, 8, 'WAVE')) return 'wav';
   if (asciiAt(bytes, 0, 'OggS')) return 'ogg';
   if (asciiAt(bytes, 0, 'fLaC')) return 'flac';
-  if (asciiAt(bytes, 4, 'ftyp')) return 'm4a';
+
+  if (asciiAt(bytes, 4, 'ftyp')) {
+    const boxSize = ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0;
+    if (boxSize < 16 || boxSize > Math.min(4096, bytes.length)) return null;
+    const majorBrand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+    if (ext === 'm4a' || majorBrand === 'M4A ' || majorBrand === 'M4B ') return 'm4a';
+    if (ext === 'mp4' || ext === 'm4v' || VIDEO_FTYP_BRANDS.has(majorBrand)) return 'mp4';
+    return 'm4a';
+  }
+
+  // WebM EBML header (0x1A 0x45 0xDF 0xA3)
+  if (
+    bytes[0] === 0x1a &&
+    bytes[1] === 0x45 &&
+    bytes[2] === 0xdf &&
+    bytes[3] === 0xa3
+  ) {
+    const headerScanLen = Math.min(bytes.length, 64);
+    let headerAscii = '';
+    for (let i = 0; i < headerScanLen; i++) {
+      const c = bytes[i];
+      headerAscii += (c >= 32 && c <= 126) ? String.fromCharCode(c).toLowerCase() : ' ';
+    }
+    if (ext === 'webm' || headerAscii.includes('webm')) return 'webm';
+  }
 
   const id3Len = readId3v2Length(bytes);
   const searchLimit = Math.min(bytes.length - 4, id3Len + 4096);
@@ -191,11 +228,21 @@ function scanRegionForThreats(bytes, start = 0, end = bytes.length) {
   }
 
   // Escaneo de texto ASCII en minúsculas para scripts y comandos maliciosos
-  const maxTextScan = Math.min(slice.length, 512 * 1024);
+  // En archivos grandes (>1 MB, p.ej. videos MP4) escaneamos inicio y cola final
+  const headScanLen = Math.min(slice.length, 512 * 1024);
   let text = '';
-  for (let i = 0; i < maxTextScan; i++) {
+  for (let i = 0; i < headScanLen; i++) {
     const c = slice[i];
     text += (c >= 32 && c <= 126) ? String.fromCharCode(c).toLowerCase() : ' ';
+  }
+
+  if (slice.length > 1024 * 1024) {
+    const tailStart = Math.max(headScanLen, slice.length - 256 * 1024);
+    text += ' ';
+    for (let i = tailStart; i < slice.length; i++) {
+      const c = slice[i];
+      text += (c >= 32 && c <= 126) ? String.fromCharCode(c).toLowerCase() : ' ';
+    }
   }
 
   for (const pat of SUSPICIOUS_TEXT_PATTERNS) {
@@ -384,15 +431,15 @@ export async function scanAndSanitizeAudio({
     };
   }
 
-  const format = detectAudioFormat(u8);
+  const format = detectAudioFormat(u8, safeName);
   if (!format) {
     return {
       status: 'blocked',
       format: null,
       cleanBytes: null,
       sha256: originalHash,
-      threats: ['Formato interno desconocido o no corresponde a audio real'],
-      userMessage: `Bloqueado: "${safeName}" no es un archivo de audio auténtico o está dañado.`,
+      threats: ['Formato interno desconocido o no corresponde a audio o video real'],
+      userMessage: `Bloqueado: "${safeName}" no es un archivo de audio o video auténtico o está dañado.`,
     };
   }
 
@@ -472,7 +519,7 @@ export async function scanAndSanitizeAudio({
   if (typeof decodeValidator === 'function') {
     let decodable = false;
     try {
-      decodable = Boolean(await decodeValidator(workingBytes));
+      decodable = Boolean(await decodeValidator(workingBytes, format));
     } catch {
       decodable = false;
     }
