@@ -11,6 +11,7 @@ import {
   audioBufferToWavBytes,
   checkLocalHelperHealth,
   searchYoutubeViaLocalHelper,
+  triggerHelperSelfUpdate,
   extractSongViaLocalHelper,
   saveFullVideoBytes,
 } from '../src/audio/video-to-audio.js';
@@ -360,4 +361,39 @@ test('busca videos en YouTube con miniaturas vía Auxiliar v1.2.0 y detecta si e
   assert.equal(offline.ok, false);
   assert.equal(offline.status, 'helper_offline');
   assert.equal(offline.results.length, 0);
+});
+
+test('detecta supportsAutoUpdate en /health y dispara POST /check-update', async () => {
+  const health = await checkLocalHelperHealth({
+    helperUrl: 'http://127.0.0.1:47821',
+    fetchImpl: async () => new Response(JSON.stringify({
+      ok: true,
+      ytDlpAvailable: true,
+      ffmpegAvailable: true,
+      supportsVideo: true,
+      supportsSearch: true,
+      supportsAutoUpdate: true,
+      version: '1.3.0',
+    }), { status: 200 }),
+  });
+  assert.equal(health.supportsAutoUpdate, true);
+
+  let method = '';
+  const upd = await triggerHelperSelfUpdate({
+    helperUrl: 'http://127.0.0.1:47821',
+    fetchImpl: async (u, opts) => {
+      assert.ok(String(u).endsWith('/check-update'));
+      method = opts.method;
+      return new Response(JSON.stringify({
+        ok: true,
+        updated: true,
+        previousVersion: '1.3.0',
+        newVersion: '1.4.0',
+      }), { status: 200 });
+    },
+  });
+  assert.equal(method, 'POST');
+  assert.equal(upd.ok, true);
+  assert.equal(upd.updated, true);
+  assert.equal(upd.newVersion, '1.4.0');
 });

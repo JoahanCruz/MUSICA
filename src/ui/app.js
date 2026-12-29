@@ -26,6 +26,7 @@ import {
   isDirectVideoUrl,
   checkLocalHelperHealth,
   searchYoutubeViaLocalHelper,
+  triggerHelperSelfUpdate,
   extractSongViaLocalHelper,
   extractAudioFromVideoBytes,
   saveFullVideoBytes,
@@ -51,7 +52,7 @@ import {
   createPwaInstallHelper,
 } from '../pwa/updater.js';
 
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.6.0';
 const YOUTUBE_PAGE_STEP = 12;
 const YOUTUBE_MAX_RESULTS = 72;
 
@@ -125,7 +126,8 @@ async function initSonideroApp() {
   controller.setCrossfadeSec(savedCrossfade);
   let customHashEndpoint = await db.getSetting('customHashEndpoint', '');
   let localHelperUrl = await db.getSetting('localHelperUrl', DEFAULT_LOCAL_HELPER_URL);
-  let helperState = { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false, supportsSearch: false };
+  let helperState = { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false, supportsSearch: false, supportsAutoUpdate: false };
+  let helperAutoUpdateCheckedOnce = false;
   let videoDownloadMode = 'audio';
 
   // Audio y Web Audio Graph (se inicializa al primer gesto del usuario)
@@ -1277,6 +1279,16 @@ async function initSonideroApp() {
         badge.textContent = '⚪ Auxiliar de Windows apagado';
         hint.textContent = 'Para bajar enlaces de YouTube, abre herramienta-windows/iniciar_auxiliar.bat (o usa videos .mp4 directos / de tu compu o USB).';
       }
+
+      if (navigator.onLine && helperState.online && helperState.supportsAutoUpdate && !helperAutoUpdateCheckedOnce) {
+        helperAutoUpdateCheckedOnce = true;
+        triggerHelperSelfUpdate({ helperUrl: localHelperUrl }).then((upd) => {
+          if (upd?.updated && upd.newVersion) {
+            showToast(`✨ Auxiliar de Windows actualizado solo a v${upd.newVersion}.`, 'success');
+            setTimeout(() => refreshHelperStatus(), 1400);
+          }
+        }).catch(() => {});
+      }
     } finally {
       helperCheckInFlight = false;
     }
@@ -2044,11 +2056,23 @@ async function initSonideroApp() {
       showToast('Ahorita no hay internet. Apenas tengas señal buscará mejoras automáticamente.');
       return;
     }
-    const res = await updater.checkForRemoteUpdate();
-    if (!res.updateAvailable) {
-      showToast('Ya tienes instalada la versión más reciente.', 'success');
-    } else if (res.deferred) {
+    const [res, helperUpd] = await Promise.all([
+      updater.checkForRemoteUpdate(),
+      helperState.online && helperState.supportsAutoUpdate
+        ? triggerHelperSelfUpdate({ helperUrl: localHelperUrl })
+        : Promise.resolve({ ok: false, updated: false }),
+    ]);
+
+    if (helperUpd?.updated && helperUpd.newVersion) {
+      setTimeout(() => refreshHelperStatus(), 1400);
+    }
+
+    if (!res.updateAvailable && !helperUpd?.updated) {
+      showToast('Ya tienes instalada la versión más reciente de la app y del auxiliar.', 'success');
+    } else if (res.updateAvailable && res.deferred) {
       showToast(`Mejora v${res.remoteVersion} lista: se aplicará en cuanto pauses la música.`, 'info');
+    } else if (helperUpd?.updated && !res.updateAvailable) {
+      showToast(`✨ Auxiliar de Windows actualizado solo a v${helperUpd.newVersion}.`, 'success');
     } else {
       showToast(`Descargando mejora v${res.remoteVersion}... se aplicará sola en unos segundos.`, 'success');
     }

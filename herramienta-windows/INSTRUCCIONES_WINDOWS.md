@@ -2,7 +2,9 @@
 
 Esta carpeta te permite que, en la laptop con Windows de tu familiar, la app **Junior Sound** pueda **buscar directamente en YouTube con miniaturas** (sin copiar ni pegar links), descargar el audio (`.mp3`) con **letra sincronizada** o el **video completo (`.mp4` hasta 720p)** para Karaoke, pasar cada archivo por el **Escudo Antivirus** y guardarlo en *Mi Música* (y pasarlo completo a memoria USB).
 
-> **Actualización Auxiliar v1.2.0 (Buscador directo de YouTube):** Si ya tenías instalado el Auxiliar anterior, copia el archivo `auxiliar_musica_tio.py` actualizado (o toda la carpeta `herramienta-windows`) y abre `iniciar_auxiliar.bat` — ahora cierra automáticamente cualquier versión vieja que estuviera corriendo en el puerto `47821`.
+> **Auto-actualización automática (`Auxiliar v1.3.0`):** A partir de esta versión, **el Auxiliar (`auxiliar_musica_tio.py`) y `yt-dlp.exe` se actualizan solos por internet** (a los 15 segundos de encender Windows y cada 30 minutos) desde GitHub Pages, con validación de seguridad y respaldo `.bak` antes de reemplazarse. **Ya no tendrás que volver a copiar archivos ni reinstalar nada.**
+
+> **Primera vez actualizando desde una versión anterior:** Solo reemplaza `auxiliar_musica_tio.py`, `Instalar_Inicio_Automatico.bat` e `iniciar_auxiliar.bat` (no necesitas volver a copiar la carpeta `portable\`) y haz doble clic una sola vez en `Instalar_Inicio_Automatico.bat`.
 
 > **Actualización sin WinGet (Compatible con Windows 10 1909+):** Ahora **`INSTALAR_TODO_AQUI.bat` NO necesita `winget` ni Microsoft Store ni reiniciar la computadora**. Usa una versión **100% portátil** de **Python 3.11.9**, **yt-dlp** y **FFmpeg** guardada dentro de `herramienta-windows\portable\`.
 

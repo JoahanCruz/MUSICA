@@ -17,24 +17,37 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import urllib.parse
+import urllib.request
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 47821
 SERVICE_NAME = "musica-tio-auxiliar"
-SERVICE_VERSION = "1.2.0"
+SERVICE_VERSION = "1.3.0"
 MAX_AUDIO_BYTES = 40 * 1024 * 1024  # 40 MB límite de seguridad para RAM del navegador
 MAX_VIDEO_BYTES = 150 * 1024 * 1024  # 150 MB límite para videos Karaoke MP4 (720p)
 MEDIA_TOKEN_TTL_SEC = 300
 MEDIA_STREAM_CHUNK_BYTES = 262144
 
+REMOTE_HELPER_URLS = (
+    "https://joahancruz.github.io/MUSICA/herramienta-windows/auxiliar_musica_tio.py",
+    "https://raw.githubusercontent.com/JoahanCruz/MUSICA/main/herramienta-windows/auxiliar_musica_tio.py",
+)
+AUTO_UPDATE_INITIAL_DELAY_SEC = 15
+AUTO_UPDATE_INTERVAL_SEC = 1800
+YTDLP_UPDATE_INTERVAL_SEC = 7 * 86400
+
 AUDIO_EXTENSIONS = (".mp3", ".m4a", ".ogg", ".opus", ".webm", ".wav", ".flac")
 VIDEO_EXTENSIONS = (".mp4", ".m4v", ".webm", ".mkv")
 PENDING_MEDIA_FILES = {}
 PENDING_MEDIA_LOCK = threading.Lock()
+ACTIVE_JOBS_LOCK = threading.Lock()
+ACTIVE_EXTRACTIONS = 0
+UPDATE_LOCK = threading.Lock()
 ALLOWED_ORIGIN_RE = re.compile(
     r"^(https://[a-z0-9-]+\.github\.io|http://(localhost|127\.0\.0\.1)(:\d+)?)$",
     re.IGNORECASE,
@@ -325,7 +338,207 @@ def _register_pending_media(file_path, temp_dir, mime_type):
     return f"/media/{token}"
 
 
+def is_helper_busy():
+    with ACTIVE_JOBS_LOCK:
+        active = ACTIVE_EXTRACTIONS
+    with PENDING_MEDIA_LOCK:
+        pending = len(PENDING_MEDIA_FILES)
+    return active > 0 or pending > 0
+
+
+def _parse_version_tuple(ver_str):
+    parts = []
+    for token in str(ver_str or "0.0.0").strip().split("."):
+        try:
+            parts.append(int(token))
+        except ValueError:
+            parts.append(0)
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts[:3])
+
+
+def validate_remote_helper_source(source_text, current_version=SERVICE_VERSION):
+    text = str(source_text or "").replace("\r\n", "\n").replace("\r", "\n")
+    if len(text) < 2000 or len(text) > 512000:
+        return False, "invalid_size", ""
+    required_markers = (
+        'SERVICE_NAME = "musica-tio-auxiliar"',
+        "def create_server(",
+        "def main(",
+    )
+    if not all(marker in text for marker in required_markers):
+        return False, "invalid_signature", ""
+    match = re.search(r'^SERVICE_VERSION\s*=\s*"(\d+\.\d+\.\d+)"', text, re.MULTILINE)
+    if not match:
+        return False, "missing_version", ""
+    remote_ver = match.group(1)
+    if _parse_version_tuple(remote_ver) <= _parse_version_tuple(current_version):
+        return False, "up_to_date", remote_ver
+    try:
+        compile(text, "auxiliar_musica_tio_remote.py", "exec")
+    except SyntaxError:
+        return False, "invalid_syntax", remote_ver
+    return True, "update_ready", remote_ver
+
+
+def _fetch_remote_helper_bytes(urls=REMOTE_HELPER_URLS, timeout=20):
+    stamp = int(time.time())
+    last_err = None
+    for base_url in urls:
+        url = f"{base_url}?t={stamp}"
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Pragma": "no-cache",
+                    "User-Agent": f"JuniorSoundAuxiliar/{SERVICE_VERSION}",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status == 200:
+                    return resp.read()
+        except Exception as exc:
+            last_err = exc
+    if last_err:
+        raise last_err
+    return b""
+
+
+def check_and_apply_self_update(target_path=None, current_version=SERVICE_VERSION, fetch_fn=None):
+    with UPDATE_LOCK:
+        script_path = target_path or os.path.abspath(__file__)
+        try:
+            raw_bytes = fetch_fn(REMOTE_HELPER_URLS[0]) if callable(fetch_fn) else _fetch_remote_helper_bytes()
+        except Exception:
+            return {"ok": False, "updated": False, "reason": "offline"}
+
+        if not raw_bytes:
+            return {"ok": False, "updated": False, "reason": "empty_response"}
+
+        try:
+            source_text = raw_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        except UnicodeDecodeError:
+            return {"ok": False, "updated": False, "reason": "invalid_encoding"}
+
+        ok, status, remote_ver = validate_remote_helper_source(source_text, current_version=current_version)
+        if not ok:
+            if status == "up_to_date":
+                return {
+                    "ok": True,
+                    "updated": False,
+                    "currentVersion": current_version,
+                    "remoteVersion": remote_ver,
+                }
+            return {"ok": False, "updated": False, "reason": status, "remoteVersion": remote_ver}
+
+        tmp_path = script_path + ".new"
+        bak_path = script_path + ".bak"
+        try:
+            with open(tmp_path, "w", encoding="utf-8", newline="\n") as tf:
+                tf.write(source_text)
+                tf.flush()
+                os.fsync(tf.fileno())
+            if os.path.isfile(script_path):
+                shutil.copy2(script_path, bak_path)
+            os.replace(tmp_path, script_path)
+        except Exception as exc:
+            safe_print(f"[ERROR Auto-Update] {type(exc).__name__}: {exc}")
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except Exception:
+                pass
+            return {"ok": False, "updated": False, "reason": "write_failed"}
+
+        safe_print(f"[Auto-Update] Auxiliar actualizado de v{current_version} a v{remote_ver}.")
+        return {
+            "ok": True,
+            "updated": True,
+            "previousVersion": current_version,
+            "newVersion": remote_ver,
+        }
+
+
+def maybe_auto_update_yt_dlp(base_dir=None):
+    if is_helper_busy():
+        return False
+    yt_path = _find_in_portable_bin("yt-dlp.exe", base_dir)
+    if not yt_path or not os.path.isfile(yt_path):
+        return False
+    stamp_file = os.path.join(os.path.dirname(yt_path), ".last_ytdlp_update")
+    now = time.time()
+    try:
+        if os.path.isfile(stamp_file):
+            with open(stamp_file, "r", encoding="utf-8") as sf:
+                last_ts = float((sf.read() or "0").strip() or "0")
+            if now - last_ts < YTDLP_UPDATE_INTERVAL_SEC:
+                return False
+    except Exception:
+        pass
+
+    try:
+        proc = subprocess.run(
+            [yt_path, "-U"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=90,
+            shell=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if proc.returncode == 0:
+            with open(stamp_file, "w", encoding="utf-8") as sf:
+                sf.write(str(int(now)))
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _spawn_restarted_helper_and_shutdown(server, port):
+    deadline = time.monotonic() + 30
+    while is_helper_busy() and time.monotonic() < deadline:
+        time.sleep(0.5)
+    try:
+        subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "--port", str(port)],
+            close_fds=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except Exception as exc:
+        safe_print(f"[ERROR Reinicio] {type(exc).__name__}: {exc}")
+        return
+    try:
+        server.shutdown()
+    except Exception:
+        pass
+
+
+def _start_auto_update_daemon(server, port):
+    def worker():
+        time.sleep(AUTO_UPDATE_INITIAL_DELAY_SEC)
+        while True:
+            try:
+                if not is_helper_busy():
+                    res = check_and_apply_self_update()
+                    if res.get("updated"):
+                        _spawn_restarted_helper_and_shutdown(server, port)
+                        return
+                    maybe_auto_update_yt_dlp()
+            except Exception:
+                pass
+            time.sleep(AUTO_UPDATE_INTERVAL_SEC)
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    return t
+
+
 def extract_video_audio_and_lyrics(url, mode="audio"):
+    global ACTIVE_EXTRACTIONS
     _cleanup_expired_media()
     clean_mode = "video" if str(mode or "audio").strip().lower() == "video" else "audio"
 
@@ -346,6 +559,8 @@ def extract_video_audio_and_lyrics(url, mode="audio"):
             ),
         }
 
+    with ACTIVE_JOBS_LOCK:
+        ACTIVE_EXTRACTIONS += 1
     temp_dir = tempfile.mkdtemp(prefix="musica_tio_dl_")
     keep_temp_dir = False
     try:
@@ -532,6 +747,8 @@ def extract_video_audio_and_lyrics(url, mode="audio"):
             "error": "Ocurrió un error interno al procesar el video en el Auxiliar de Windows.",
         }
     finally:
+        with ACTIVE_JOBS_LOCK:
+            ACTIVE_EXTRACTIONS = max(0, ACTIVE_EXTRACTIONS - 1)
         if not keep_temp_dir:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
@@ -712,6 +929,7 @@ def make_handler_class():
                     "version": SERVICE_VERSION,
                     "supportsVideo": True,
                     "supportsSearch": True,
+                    "supportsAutoUpdate": True,
                     "ytDlpAvailable": bool(bins["yt_dlp"]),
                     "ffmpegAvailable": bool(bins["ffmpeg"]),
                 })
@@ -757,6 +975,27 @@ def make_handler_class():
 
         def do_POST(self):
             path = urllib.parse.urlparse(self.path).path
+            if path == "/check-update":
+                try:
+                    content_len = int(self.headers.get("Content-Length", "0"))
+                    if content_len > 0 and content_len <= 16384:
+                        self.rfile.read(content_len)
+                except Exception:
+                    pass
+                if is_helper_busy():
+                    self._send_json(200, {"ok": True, "updated": False, "deferred": True})
+                    return
+                res = check_and_apply_self_update()
+                self._send_json(200, res)
+                if res.get("updated"):
+                    srv = self.server
+                    port = srv.server_address[1]
+                    threading.Thread(
+                        target=lambda: (time.sleep(0.25), _spawn_restarted_helper_and_shutdown(srv, port)),
+                        daemon=True,
+                    ).start()
+                return
+
             if path not in ("/extract", "/search"):
                 self._send_json(404, {"ok": False, "error": "Ruta no encontrada."})
                 return
@@ -798,15 +1037,32 @@ def create_server(host=DEFAULT_HOST, port=DEFAULT_PORT):
 def main():
     parser = argparse.ArgumentParser(description="Auxiliar local seguro para Junior Sound")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--no-auto-update", action="store_true")
     args = parser.parse_args()
 
     bins = find_binaries()
     safe_print(f"Auxiliar Junior Sound v{SERVICE_VERSION} listo en http://{DEFAULT_HOST}:{args.port}")
     safe_print(f" - yt-dlp disponible: {'SI' if bins['yt_dlp'] else 'NO (ejecuta INSTALAR_TODO_AQUI.bat)'}")
     safe_print(f" - ffmpeg disponible: {'SI' if bins['ffmpeg'] else 'NO (usará audio directo m4a/webm)'}")
+    safe_print(" - Auto-actualización por internet: ACTIVA (revisa cada 30 min)")
     safe_print("Deja esta ventana abierta (o usa INSTALAR_TODO_AQUI.bat para iniciarlo oculto con Windows).")
 
-    server = create_server(host=DEFAULT_HOST, port=args.port)
+    server = None
+    last_err = None
+    for _attempt in range(15):
+        try:
+            server = create_server(host=DEFAULT_HOST, port=args.port)
+            break
+        except OSError as exc:
+            last_err = exc
+            time.sleep(0.4)
+    if server is None:
+        safe_print(f"[ERROR] No se pudo abrir el puerto {args.port}: {last_err}")
+        return
+
+    if not args.no_auto_update:
+        _start_auto_update_daemon(server, args.port)
+
     try:
         server.serve_forever()
     except KeyboardInterrupt:

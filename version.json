@@ -1,5 +1,5 @@
 {
-  "version": "1.5.1",
+  "version": "1.6.0",
   "releasedAt": "2026-12-28",
-  "notes": "Botón Ver más canciones en el buscador de YouTube para cargar bloques adicionales (+12 canciones por clic, hasta 72 resultados) sin perder las descargas anteriores."
+  "notes": "Auto-actualización automática del Auxiliar de Windows (v1.3.0) y de yt-dlp desde GitHub: se revisa y actualiza solo en segundo plano cuando hay internet sin volver a copiar archivos."
 }

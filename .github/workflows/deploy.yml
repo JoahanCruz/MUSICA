@@ -27,8 +27,9 @@ jobs:
 
       - name: Preparar carpeta limpia de publicación (sin archivos internos de prueba)
         run: |
-          mkdir -p _site
+          mkdir -p _site _site/herramienta-windows
           cp index.html manifest.webmanifest sw.js version.json catalogo-familiar.json _site/
+          cp herramienta-windows/auxiliar_musica_tio.py _site/herramienta-windows/
           cp -r assets styles src security _site/
 
       - name: Configurar GitHub Pages

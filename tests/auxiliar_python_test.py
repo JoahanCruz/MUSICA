@@ -85,9 +85,10 @@ dicen que nací en El Roble
                 data = json.loads(resp.read().decode("utf-8"))
                 self.assertTrue(data["ok"])
                 self.assertEqual(data["service"], "musica-tio-auxiliar")
-                self.assertEqual(data["version"], "1.2.0")
+                self.assertEqual(data["version"], "1.3.0")
                 self.assertTrue(data["supportsVideo"])
                 self.assertTrue(data["supportsSearch"])
+                self.assertTrue(data["supportsAutoUpdate"])
 
             # Preflight OPTIONS con solicitud de red privada
             opt_req = urllib.request.Request(
@@ -376,6 +377,108 @@ dicen que nací en El Roble
         finally:
             mod.find_binaries = orig_find
             mod.subprocess.run = orig_run
+            server.shutdown()
+            server.server_close()
+
+    def test_validate_and_apply_self_update_atomic_and_safe(self):
+        import shutil
+        import tempfile
+
+        mod = load_helper_module()
+        self.assertGreater(mod._parse_version_tuple("1.10.0"), mod._parse_version_tuple("1.3.0"))
+
+        # Rechaza HTML de portal cautivo Wi-Fi
+        ok_html, reason_html, _ = mod.validate_remote_helper_source(
+            "<html><body>Iniciar sesion Wi-Fi</body></html>", current_version="1.3.0"
+        )
+        self.assertFalse(ok_html)
+        self.assertNotEqual(reason_html, "update_ready")
+
+        # Rechaza código con error de sintaxis
+        bad_syntax = (
+            'SERVICE_NAME = "musica-tio-auxiliar"\n'
+            'SERVICE_VERSION = "1.4.0"\n'
+            'def create_server(\n'
+            'def main():\n    pass\n'
+            + "# " + ("x" * 2100)
+        )
+        ok_syn, reason_syn, _ = mod.validate_remote_helper_source(bad_syntax, current_version="1.3.0")
+        self.assertFalse(ok_syn)
+        self.assertEqual(reason_syn, "invalid_syntax")
+
+        # Construir fuente v1.4.0 válida y v1.3.0 actual
+        def make_fake_src(ver):
+            return (
+                f'SERVICE_NAME = "musica-tio-auxiliar"\n'
+                f'SERVICE_VERSION = "{ver}"\n'
+                f'def create_server():\n    return None\n'
+                f'def main():\n    return None\n'
+                + "# relleno seguro " * 160
+            )
+
+        ok_same, reason_same, ver_same = mod.validate_remote_helper_source(
+            make_fake_src("1.3.0"), current_version="1.3.0"
+        )
+        self.assertFalse(ok_same)
+        self.assertEqual(reason_same, "up_to_date")
+        self.assertEqual(ver_same, "1.3.0")
+
+        ok_new, reason_new, ver_new = mod.validate_remote_helper_source(
+            make_fake_src("1.4.0"), current_version="1.3.0"
+        )
+        self.assertTrue(ok_new)
+        self.assertEqual(reason_new, "update_ready")
+        self.assertEqual(ver_new, "1.4.0")
+
+        # Actualización atómica en disco con respaldo .bak
+        temp_dir = tempfile.mkdtemp(prefix="selfupd_test_")
+        try:
+            target = os.path.join(temp_dir, "auxiliar_musica_tio.py")
+            with open(target, "w", encoding="utf-8") as f:
+                f.write(make_fake_src("1.3.0"))
+
+            res = mod.check_and_apply_self_update(
+                target_path=target,
+                current_version="1.3.0",
+                fetch_fn=lambda _url: make_fake_src("1.4.0").encode("utf-8"),
+            )
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["updated"])
+            self.assertEqual(res["previousVersion"], "1.3.0")
+            self.assertEqual(res["newVersion"], "1.4.0")
+
+            with open(target, "r", encoding="utf-8") as f:
+                self.assertIn('SERVICE_VERSION = "1.4.0"', f.read())
+            with open(target + ".bak", "r", encoding="utf-8") as f:
+                self.assertIn('SERVICE_VERSION = "1.3.0"', f.read())
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
+        # POST /check-update cuando ya está al día
+        orig_fetch = mod._fetch_remote_helper_bytes
+        server = mod.create_server(host="127.0.0.1", port=0)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            mod._fetch_remote_helper_bytes = lambda: make_fake_src("1.3.0").encode("utf-8")
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/check-update",
+                data=b"{}",
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "Origin": "https://usuario.github.io",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), "https://usuario.github.io")
+                body = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(body["ok"])
+                self.assertFalse(body["updated"])
+        finally:
+            mod._fetch_remote_helper_bytes = orig_fetch
             server.shutdown()
             server.server_close()
 

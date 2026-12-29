@@ -88,7 +88,7 @@ export async function checkLocalHelperHealth({
   timeoutMs = 2500,
 } = {}) {
   if (!fetchImpl) {
-    return { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false, supportsSearch: false };
+    return { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false, supportsSearch: false, supportsAutoUpdate: false };
   }
 
   const base = normalizeHelperUrl(helperUrl);
@@ -97,7 +97,7 @@ export async function checkLocalHelperHealth({
 
   try {
     const resp = await fetchImpl(`${base}/health`, abortCtrl ? { signal: abortCtrl.signal } : undefined);
-    if (!resp.ok) return { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false, supportsSearch: false };
+    if (!resp.ok) return { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false, supportsSearch: false, supportsAutoUpdate: false };
     const data = await resp.json();
     return {
       online: Boolean(data?.ok),
@@ -105,10 +105,36 @@ export async function checkLocalHelperHealth({
       ffmpegAvailable: Boolean(data?.ffmpegAvailable),
       supportsVideo: Boolean(data?.supportsVideo),
       supportsSearch: Boolean(data?.supportsSearch),
+      supportsAutoUpdate: Boolean(data?.supportsAutoUpdate),
       version: String(data?.version || ''),
     };
   } catch {
-    return { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false, supportsSearch: false };
+    return { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false, supportsSearch: false, supportsAutoUpdate: false };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function triggerHelperSelfUpdate({
+  helperUrl = DEFAULT_LOCAL_HELPER_URL,
+  fetchImpl = globalThis.fetch?.bind(globalThis),
+  timeoutMs = 25000,
+} = {}) {
+  if (!fetchImpl) return { ok: false, updated: false };
+  const base = normalizeHelperUrl(helperUrl);
+  const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = abortCtrl ? setTimeout(() => abortCtrl.abort(), timeoutMs) : null;
+  try {
+    const resp = await fetchImpl(`${base}/check-update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+      ...(abortCtrl ? { signal: abortCtrl.signal } : {}),
+    });
+    if (!resp.ok) return { ok: false, updated: false };
+    return await resp.json();
+  } catch {
+    return { ok: false, updated: false };
   } finally {
     if (timer) clearTimeout(timer);
   }
