@@ -355,6 +355,11 @@ dicen que nací en El Roble
             self.assertEqual(second["videoId"], "H60OoN8Y4eQ")
             self.assertEqual(second["thumbnailUrl"], "https://i.ytimg.com/vi/H60OoN8Y4eQ/mqdefault.jpg")
 
+            # Permite pedir hasta 36-80 resultados para el botón "Ver más canciones"
+            code36, _res36 = mod.search_youtube_videos("banda sinaloense", limit=36)
+            self.assertEqual(code36, 200)
+            self.assertIn("ytsearch36:banda sinaloense", recorded_cmds[-1])
+
             # Búsqueda vacía devuelve 400 en español
             empty_req = urllib.request.Request(
                 f"http://127.0.0.1:{port}/search",

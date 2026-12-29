@@ -1,4 +1,4 @@
-const CACHE_NAME = 'junior-sound-shell-v1.5.0';
+const CACHE_NAME = 'junior-sound-shell-v1.5.1';
 
 const APP_SHELL_ASSETS = [
   './',

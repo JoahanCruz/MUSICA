@@ -560,7 +560,7 @@ def _pick_best_thumbnail(entry, vid_id):
     return ""
 
 
-def search_youtube_videos(query, limit=10):
+def search_youtube_videos(query, limit=12):
     q = str(query or "").strip()
     if not q:
         return 400, {
@@ -573,9 +573,9 @@ def search_youtube_videos(query, limit=10):
             "error": "La búsqueda contiene caracteres no válidos.",
         }
     try:
-        clean_limit = max(1, min(20, int(limit or 10)))
+        clean_limit = max(1, min(80, int(limit or 12)))
     except (TypeError, ValueError):
-        clean_limit = 10
+        clean_limit = 12
 
     bins = find_binaries()
     yt_dlp = bins["yt_dlp"]
@@ -605,7 +605,7 @@ def search_youtube_videos(query, limit=10):
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=35,
+            timeout=50,
             shell=False,
         )
         raw_out = (proc.stdout or "").strip()

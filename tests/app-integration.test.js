@@ -130,7 +130,53 @@ test('index.html inicia sin errores en el navegador, crea pista de prueba offlin
     assert.ok(videoModeBtn, 'Debe existir el botón de modo Video Completo');
     videoModeBtn.click();
     assert.match(doc.getElementById('extractVideoUrlBtn').textContent, /Video Completo/i);
-    assert.equal(runtimeErrors.length, 0, `Errores JS al abrir Karaoke o cambiar modo Video: ${runtimeErrors.join('; ')}`);
+
+    // Probar buscador de YouTube + botón "Ver más canciones" (12 -> 24)
+    const origFetch = iframe.contentWindow.fetch;
+    try {
+      iframe.contentWindow.fetch = async (url, opts) => {
+        const u = String(url);
+        if (u.endsWith('/health')) {
+          return new iframe.contentWindow.Response(JSON.stringify({
+            ok: true,
+            ytDlpAvailable: true,
+            ffmpegAvailable: true,
+            supportsVideo: true,
+            supportsSearch: true,
+            version: '1.2.0',
+          }), { status: 200 });
+        }
+        if (u.endsWith('/search')) {
+          const body = JSON.parse(opts.body);
+          const count = body.limit;
+          const results = Array.from({ length: count }, (_, i) => ({
+            videoId: `vid_${String(i).padStart(7, '0')}`,
+            title: `Canción Banda ${i + 1}`,
+            artist: 'Banda Prueba',
+            durationSec: 200 + i,
+            thumbnailUrl: '',
+            videoUrl: `https://www.youtube.com/watch?v=vid_${String(i).padStart(7, '0')}`,
+            viewCount: 1000 * (i + 1),
+          }));
+          return new iframe.contentWindow.Response(JSON.stringify({ ok: true, results }), { status: 200 });
+        }
+        return origFetch.call(iframe.contentWindow, url, opts);
+      };
+
+      doc.getElementById('onlineSearchInput').value = 'banda prueba';
+      doc.getElementById('onlineSearchForm').dispatchEvent(new iframe.contentWindow.Event('submit', { cancelable: true }));
+      await new Promise((r) => setTimeout(r, 250));
+      assert.equal(doc.querySelectorAll('#onlineResultsContainer .yt-result-card').length, 12, 'Debe mostrar 12 resultados iniciales');
+      const loadMoreBtn = doc.getElementById('loadMoreYoutubeBtn');
+      assert.ok(loadMoreBtn, 'Debe aparecer el botón #loadMoreYoutubeBtn');
+      loadMoreBtn.click();
+      await new Promise((r) => setTimeout(r, 250));
+      assert.equal(doc.querySelectorAll('#onlineResultsContainer .yt-result-card').length, 24, 'Debe agregar las 12 canciones nuevas (total 24)');
+    } finally {
+      iframe.contentWindow.fetch = origFetch;
+    }
+
+    assert.equal(runtimeErrors.length, 0, `Errores JS al abrir Karaoke, cambiar modo Video o cargar más canciones: ${runtimeErrors.join('; ')}`);
   } finally {
     iframe.remove();
   }

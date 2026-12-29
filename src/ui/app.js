@@ -51,7 +51,9 @@ import {
   createPwaInstallHelper,
 } from '../pwa/updater.js';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
+const YOUTUBE_PAGE_STEP = 12;
+const YOUTUBE_MAX_RESULTS = 72;
 
 const SONG_GENRE_OPTIONS = [
   { value: 'Banda', label: '🎺 Banda' },
@@ -965,49 +967,138 @@ async function initSonideroApp() {
     }
   }
 
-  function renderYoutubeResults(items) {
-    const resultsBox = document.getElementById('onlineResultsContainer');
-    resultsBox.innerHTML = items.map((item, idx) => {
-      const viewsLabel = formatViewsCount(item.viewCount);
-      return `
-      <div class="yt-result-card" data-ytidx="${idx}">
-        <div class="yt-thumb-wrap">
-          ${item.thumbnailUrl
-            ? `<img class="yt-thumb-img" src="${escapeHtml(item.thumbnailUrl)}" alt="${escapeHtml(item.title)}" loading="lazy" referrerpolicy="no-referrer">`
-            : ''}
-          <span class="yt-thumb-fallback ${item.thumbnailUrl ? 'hidden' : ''}">🎬</span>
-          ${item.durationSec > 0 ? `<span class="yt-duration-badge">${formatTime(item.durationSec)}</span>` : ''}
-        </div>
-        <div class="yt-info-col">
-          <div class="yt-title">${escapeHtml(item.title)}</div>
-          <div class="yt-meta">
-            <span>📺 ${escapeHtml(item.artist)}</span>
-            ${viewsLabel ? `<span>• ${escapeHtml(viewsLabel)}</span>` : ''}
-          </div>
-        </div>
-        <div class="yt-actions-col">
-          <button class="btn btn-success act-yt-dl-audio" type="button">🎵 Bajar Audio MP3</button>
-          <button class="btn btn-accent act-yt-dl-video" type="button">🎬 Bajar Video MP4</button>
+  let activeYtSearch = { query: '', requestedLimit: YOUTUBE_PAGE_STEP, shownKeys: new Set(), totalShown: 0 };
+
+  function createYoutubeResultCardElement(item) {
+    const viewsLabel = formatViewsCount(item.viewCount);
+    const card = document.createElement('div');
+    card.className = 'yt-result-card';
+    card.innerHTML = `
+      <div class="yt-thumb-wrap">
+        ${item.thumbnailUrl
+          ? `<img class="yt-thumb-img" src="${escapeHtml(item.thumbnailUrl)}" alt="${escapeHtml(item.title)}" loading="lazy" referrerpolicy="no-referrer">`
+          : ''}
+        <span class="yt-thumb-fallback ${item.thumbnailUrl ? 'hidden' : ''}">🎬</span>
+        ${item.durationSec > 0 ? `<span class="yt-duration-badge">${formatTime(item.durationSec)}</span>` : ''}
+      </div>
+      <div class="yt-info-col">
+        <div class="yt-title">${escapeHtml(item.title)}</div>
+        <div class="yt-meta">
+          <span>📺 ${escapeHtml(item.artist)}</span>
+          ${viewsLabel ? `<span>• ${escapeHtml(viewsLabel)}</span>` : ''}
         </div>
       </div>
+      <div class="yt-actions-col">
+        <button class="btn btn-success act-yt-dl-audio" type="button">🎵 Bajar Audio MP3</button>
+        <button class="btn btn-accent act-yt-dl-video" type="button">🎬 Bajar Video MP4</button>
+      </div>
     `;
-    }).join('');
 
-    resultsBox.querySelectorAll('.yt-result-card').forEach((card) => {
-      const item = items[Number(card.dataset.ytidx)];
-      const img = card.querySelector('.yt-thumb-img');
-      const fallback = card.querySelector('.yt-thumb-fallback');
-      if (img && fallback) {
-        img.addEventListener('error', () => {
-          img.classList.add('hidden');
-          fallback.classList.remove('hidden');
-        });
-      }
-      const audioBtn = card.querySelector('.act-yt-dl-audio');
-      const videoBtn = card.querySelector('.act-yt-dl-video');
-      audioBtn.addEventListener('click', () => handleYoutubeDirectDownload(item, 'audio', audioBtn, videoBtn));
-      videoBtn.addEventListener('click', () => handleYoutubeDirectDownload(item, 'video', videoBtn, audioBtn));
+    const img = card.querySelector('.yt-thumb-img');
+    const fallback = card.querySelector('.yt-thumb-fallback');
+    if (img && fallback) {
+      img.addEventListener('error', () => {
+        img.classList.add('hidden');
+        fallback.classList.remove('hidden');
+      });
+    }
+    const audioBtn = card.querySelector('.act-yt-dl-audio');
+    const videoBtn = card.querySelector('.act-yt-dl-video');
+    audioBtn.addEventListener('click', () => handleYoutubeDirectDownload(item, 'audio', audioBtn, videoBtn));
+    videoBtn.addEventListener('click', () => handleYoutubeDirectDownload(item, 'video', videoBtn, audioBtn));
+    return card;
+  }
+
+  async function loadMoreYoutubeResults() {
+    const resultsBox = document.getElementById('onlineResultsContainer');
+    const loadMoreBox = document.getElementById('ytLoadMoreBox');
+    const loadMoreBtn = document.getElementById('loadMoreYoutubeBtn');
+    const countLabel = document.getElementById('ytShownCountLabel');
+    if (!loadMoreBox || !loadMoreBtn || !activeYtSearch.query) return;
+
+    loadMoreBtn.disabled = true;
+    loadMoreBtn.textContent = '⏳ Cargando más canciones...';
+
+    const nextLimit = Math.min(YOUTUBE_MAX_RESULTS, activeYtSearch.requestedLimit + YOUTUBE_PAGE_STEP);
+    const ytRes = await searchYoutubeViaLocalHelper({
+      query: activeYtSearch.query,
+      limit: nextLimit,
+      helperUrl: localHelperUrl,
+      timeoutMs: 52000,
     });
+
+    if (!ytRes.ok) {
+      loadMoreBtn.disabled = false;
+      loadMoreBtn.textContent = '⬇️ Ver más canciones';
+      showToast(ytRes.userMessage, 'error');
+      return;
+    }
+
+    activeYtSearch.requestedLimit = nextLimit;
+    const newItems = ytRes.results.filter((item) => {
+      const key = item.videoId || item.videoUrl;
+      if (!key || activeYtSearch.shownKeys.has(key)) return false;
+      activeYtSearch.shownKeys.add(key);
+      return true;
+    });
+
+    let firstNewCard = null;
+    for (const item of newItems) {
+      const cardEl = createYoutubeResultCardElement(item);
+      if (!firstNewCard) firstNewCard = cardEl;
+      resultsBox.insertBefore(cardEl, loadMoreBox);
+      activeYtSearch.totalShown += 1;
+    }
+
+    if (firstNewCard) {
+      firstNewCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    if (newItems.length === 0 || nextLimit >= YOUTUBE_MAX_RESULTS) {
+      loadMoreBox.innerHTML = `<span class="yt-load-more-count">✅ Ya se muestran todas las canciones encontradas (${activeYtSearch.totalShown}).</span>`;
+    } else {
+      if (countLabel) {
+        countLabel.textContent = `Mostrando ${activeYtSearch.totalShown} canciones de YouTube`;
+      }
+      loadMoreBtn.disabled = false;
+      loadMoreBtn.textContent = '⬇️ Ver más canciones';
+    }
+  }
+
+  function renderYoutubeResults(items, { query = '', requestedLimit = YOUTUBE_PAGE_STEP, canLoadMore = false } = {}) {
+    const resultsBox = document.getElementById('onlineResultsContainer');
+    resultsBox.innerHTML = '';
+
+    activeYtSearch = {
+      query,
+      requestedLimit,
+      shownKeys: new Set(),
+      totalShown: 0,
+    };
+
+    for (const item of items) {
+      const key = item.videoId || item.videoUrl;
+      if (key) activeYtSearch.shownKeys.add(key);
+      resultsBox.appendChild(createYoutubeResultCardElement(item));
+      activeYtSearch.totalShown += 1;
+    }
+
+    if (
+      canLoadMore &&
+      query &&
+      requestedLimit < YOUTUBE_MAX_RESULTS &&
+      items.length >= Math.min(requestedLimit, 10)
+    ) {
+      const loadMoreBox = document.createElement('div');
+      loadMoreBox.className = 'yt-load-more-box';
+      loadMoreBox.id = 'ytLoadMoreBox';
+      loadMoreBox.innerHTML = `
+        <span class="yt-load-more-count" id="ytShownCountLabel">Mostrando ${activeYtSearch.totalShown} canciones de YouTube</span>
+        <button id="loadMoreYoutubeBtn" class="btn btn-primary yt-load-more-btn" type="button">⬇️ Ver más canciones</button>
+      `;
+      resultsBox.appendChild(loadMoreBox);
+      loadMoreBox.querySelector('#loadMoreYoutubeBtn').addEventListener('click', loadMoreYoutubeResults);
+    }
   }
 
   async function executeOnlineSearch(queryText) {
@@ -1029,7 +1120,7 @@ async function initSonideroApp() {
         videoUrl: cleanQ,
         viewCount: 0,
         source: 'youtube',
-      }]);
+      }], { query: '', canLoadMore: false });
       return;
     }
 
@@ -1041,12 +1132,16 @@ async function initSonideroApp() {
 
     const ytRes = await searchYoutubeViaLocalHelper({
       query: cleanQ,
-      limit: 10,
+      limit: YOUTUBE_PAGE_STEP,
       helperUrl: localHelperUrl,
     });
 
     if (ytRes.ok && ytRes.results.length > 0) {
-      renderYoutubeResults(ytRes.results);
+      renderYoutubeResults(ytRes.results, {
+        query: cleanQ,
+        requestedLimit: YOUTUBE_PAGE_STEP,
+        canLoadMore: true,
+      });
       return;
     }
 
