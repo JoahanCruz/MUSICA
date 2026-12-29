@@ -2,6 +2,9 @@
 title Auxiliar de Junior Sound (Puerto 47821)
 cd /d "%~dp0"
 
+REM Si habia una version vieja corriendo en el puerto 47821, cerrarla para arrancar la actual
+powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort 47821 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+
 if exist "%~dp0portable\python\python.exe" (
     "%~dp0portable\python\python.exe" "%~dp0auxiliar_musica_tio.py"
     goto :end

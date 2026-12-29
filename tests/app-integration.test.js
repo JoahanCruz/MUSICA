@@ -33,6 +33,7 @@ test('index.html, manifest.webmanifest y sw.js usan rutas relativas para GitHub 
   assert.ok(html.includes('openVideoModalBtn'), 'Debe existir #openVideoModalBtn');
   assert.ok(html.includes('videoFullscreenBtn'), 'Debe existir #videoFullscreenBtn');
   assert.ok(html.includes('<video id="mainAudioElement"'), '#mainAudioElement debe ser una etiqueta <video>');
+  assert.ok(html.includes('Buscar en YouTube'), 'Debe mostrar el botón Buscar en YouTube');
 });
 
 test('index.html inicia sin errores en el navegador, crea pista de prueba offline, ejecuta autoprueba antivirus y alterna Karaoke/EQ', async () => {
@@ -122,6 +123,9 @@ test('index.html inicia sin errores en el navegador, crea pista de prueba offlin
     // Verificar que #mainAudioElement es <video> y probar selector de modo Video Completo MP4
     assert.equal(doc.getElementById('mainAudioElement').tagName, 'VIDEO');
     doc.querySelector('[data-tab="tab-download"]').click();
+    assert.match(doc.getElementById('onlineSearchSubmitBtn').textContent, /Buscar en YouTube/i);
+    const manualDetails = doc.getElementById('manualVideoLinkDetails');
+    if (manualDetails) manualDetails.open = true;
     const videoModeBtn = doc.querySelector('#videoDownloadModeGroup [data-video-mode="video"]');
     assert.ok(videoModeBtn, 'Debe existir el botón de modo Video Completo');
     videoModeBtn.click();

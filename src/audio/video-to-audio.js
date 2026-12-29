@@ -88,7 +88,7 @@ export async function checkLocalHelperHealth({
   timeoutMs = 2500,
 } = {}) {
   if (!fetchImpl) {
-    return { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false };
+    return { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false, supportsSearch: false };
   }
 
   const base = normalizeHelperUrl(helperUrl);
@@ -97,17 +97,103 @@ export async function checkLocalHelperHealth({
 
   try {
     const resp = await fetchImpl(`${base}/health`, abortCtrl ? { signal: abortCtrl.signal } : undefined);
-    if (!resp.ok) return { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false };
+    if (!resp.ok) return { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false, supportsSearch: false };
     const data = await resp.json();
     return {
       online: Boolean(data?.ok),
       ytDlpAvailable: Boolean(data?.ytDlpAvailable),
       ffmpegAvailable: Boolean(data?.ffmpegAvailable),
       supportsVideo: Boolean(data?.supportsVideo),
+      supportsSearch: Boolean(data?.supportsSearch),
       version: String(data?.version || ''),
     };
   } catch {
-    return { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false };
+    return { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false, supportsSearch: false };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function searchYoutubeViaLocalHelper({
+  query,
+  limit = 10,
+  helperUrl = DEFAULT_LOCAL_HELPER_URL,
+  fetchImpl = globalThis.fetch?.bind(globalThis),
+  timeoutMs = 38000,
+} = {}) {
+  const q = String(query || '').trim();
+  if (!q) {
+    return {
+      ok: false,
+      status: 'empty_query',
+      results: [],
+      userMessage: 'Escribe el nombre de la canción o grupo para buscar en YouTube.',
+    };
+  }
+
+  if (!fetchImpl) {
+    return {
+      ok: false,
+      status: 'helper_offline',
+      results: [],
+      userMessage: 'No se pudo conectar con el Auxiliar de Windows.',
+    };
+  }
+
+  const base = normalizeHelperUrl(helperUrl);
+  const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = abortCtrl ? setTimeout(() => abortCtrl.abort(), timeoutMs) : null;
+
+  try {
+    const resp = await fetchImpl(`${base}/search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: q, limit }),
+      ...(abortCtrl ? { signal: abortCtrl.signal } : {}),
+    });
+
+    if (resp.status === 404) {
+      return {
+        ok: false,
+        status: 'helper_outdated',
+        results: [],
+        userMessage:
+          'Tu Auxiliar de Windows está en una versión anterior. Cierra la ventana del Auxiliar y vuelve a abrir "herramienta-windows/iniciar_auxiliar.bat" (o copia la carpeta actualizada) para activar el buscador directo de YouTube.',
+      };
+    }
+
+    const json = await resp.json().catch(() => null);
+    if (!resp.ok || !json?.ok) {
+      return {
+        ok: false,
+        status: 'helper_error',
+        results: [],
+        userMessage: json?.error || 'No se pudo buscar en YouTube en este momento.',
+      };
+    }
+
+    const rawList = Array.isArray(json.results) ? json.results : [];
+    const results = rawList.map((r, idx) => ({
+      id: `yt_${r?.videoId || idx}`,
+      videoId: String(r?.videoId || ''),
+      title: String(r?.title || 'Video de YouTube'),
+      artist: String(r?.artist || 'YouTube'),
+      durationSec: Number(r?.durationSec) || 0,
+      thumbnailUrl: String(r?.thumbnailUrl || ''),
+      videoUrl: String(r?.videoUrl || ''),
+      viewCount: Number(r?.viewCount) || 0,
+      source: 'youtube',
+    }));
+
+    return { ok: true, status: 'ok', results, userMessage: '' };
+  } catch {
+    return {
+      ok: false,
+      status: 'helper_offline',
+      results: [],
+      userMessage:
+        'Para buscar directamente en YouTube con miniaturas, enciende el Auxiliar de Windows ("herramienta-windows/iniciar_auxiliar.bat").',
+    };
   } finally {
     if (timer) clearTimeout(timer);
   }

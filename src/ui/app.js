@@ -25,6 +25,7 @@ import {
   isVideoPlatformUrl,
   isDirectVideoUrl,
   checkLocalHelperHealth,
+  searchYoutubeViaLocalHelper,
   extractSongViaLocalHelper,
   extractAudioFromVideoBytes,
   saveFullVideoBytes,
@@ -50,7 +51,7 @@ import {
   createPwaInstallHelper,
 } from '../pwa/updater.js';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 
 const SONG_GENRE_OPTIONS = [
   { value: 'Banda', label: '🎺 Banda' },
@@ -79,6 +80,14 @@ function formatTime(sec) {
 function formatMegabytes(bytes) {
   const mb = (Number(bytes) || 0) / (1024 * 1024);
   return `${mb.toFixed(1)} MB`;
+}
+
+function formatViewsCount(views) {
+  const n = Number(views) || 0;
+  if (n <= 0) return '';
+  if (n >= 1000000) return `${(n / 1000000).toFixed(1).replace(/\.0$/, '')}M vistas`;
+  if (n >= 1000) return `${Math.round(n / 1000)}K vistas`;
+  return `${n} vistas`;
 }
 
 function escapeHtml(str) {
@@ -114,7 +123,7 @@ async function initSonideroApp() {
   controller.setCrossfadeSec(savedCrossfade);
   let customHashEndpoint = await db.getSetting('customHashEndpoint', '');
   let localHelperUrl = await db.getSetting('localHelperUrl', DEFAULT_LOCAL_HELPER_URL);
-  let helperState = { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false };
+  let helperState = { online: false, ytDlpAvailable: false, ffmpegAvailable: false, supportsVideo: false, supportsSearch: false };
   let videoDownloadMode = 'audio';
 
   // Audio y Web Audio Graph (se inicializa al primer gesto del usuario)
@@ -886,23 +895,178 @@ async function initSonideroApp() {
     );
   });
 
-  // SECCIÓN 2: Búsqueda y descarga segura online
-  async function executeOnlineSearch(queryText) {
-    const resultsBox = document.getElementById('onlineResultsContainer');
-    resultsBox.innerHTML = `<div class="empty-box">🔍 Buscando canciones gratuitas, espera un momento...</div>`;
+  // SECCIÓN 2: Búsqueda directa en YouTube (con miniaturas) y respaldo online
+  async function handleYoutubeDirectDownload(item, mode, clickedBtn, siblingBtn) {
+    const progressCard = document.getElementById('downloadProgressCard');
+    const titleEl = document.getElementById('downloadProgressTitle');
+    const fillEl = document.getElementById('downloadProgressFill');
+    const subEl = document.getElementById('downloadProgressSub');
 
-    const { results, warnings } = await searchAllSources({ query: queryText });
+    const origText = clickedBtn ? clickedBtn.textContent : '';
+    if (clickedBtn) {
+      clickedBtn.disabled = true;
+      clickedBtn.textContent = mode === 'video' ? '⏳ Bajando Video...' : '⏳ Bajando Audio...';
+    }
+    if (siblingBtn) siblingBtn.disabled = true;
+
+    progressCard.classList.remove('hidden');
+    titleEl.textContent = mode === 'video'
+      ? `Bajando video completo MP4: "${item.title}"`
+      : `Bajando audio MP3: "${item.title}"`;
+    fillEl.style.width = '10%';
+    subEl.textContent = 'Conectando con el Auxiliar de Windows...';
+
+    try {
+      const outcome = await extractSongViaLocalHelper({
+        url: item.videoUrl,
+        customTitle: item.title,
+        mode,
+        helperUrl: localHelperUrl,
+        db,
+        blockedHashes,
+        onlineHashChecker: optionalOnlineHashChecker,
+        decodeValidator: browserDecodeValidator,
+        onProgress: (p) => {
+          fillEl.style.width = `${p.percent || 30}%`;
+          subEl.textContent = p.phase || 'Procesando...';
+        },
+      });
+
+      if (outcome.ok) {
+        fillEl.style.width = '100%';
+        subEl.textContent = outcome.userMessage;
+        showToast(outcome.userMessage, 'success');
+        if (clickedBtn) {
+          clickedBtn.textContent = mode === 'video' ? '✅ Video Guardado' : '✅ Audio Guardado';
+        }
+        if (siblingBtn) siblingBtn.disabled = false;
+        if (outcome.song) {
+          syncLyricsEditorForSong(outcome.song);
+        }
+        await renderLibraryList();
+        await refreshStorageStats();
+      } else {
+        progressCard.classList.add('hidden');
+        if (clickedBtn) {
+          clickedBtn.disabled = false;
+          clickedBtn.textContent = origText;
+        }
+        if (siblingBtn) siblingBtn.disabled = false;
+        showToast(outcome.userMessage, 'error');
+      }
+    } catch {
+      progressCard.classList.add('hidden');
+      if (clickedBtn) {
+        clickedBtn.disabled = false;
+        clickedBtn.textContent = origText;
+      }
+      if (siblingBtn) siblingBtn.disabled = false;
+      showToast('No se pudo descargar este video. Revisa tu conexión a internet o el Auxiliar de Windows.', 'error');
+    }
+  }
+
+  function renderYoutubeResults(items) {
+    const resultsBox = document.getElementById('onlineResultsContainer');
+    resultsBox.innerHTML = items.map((item, idx) => {
+      const viewsLabel = formatViewsCount(item.viewCount);
+      return `
+      <div class="yt-result-card" data-ytidx="${idx}">
+        <div class="yt-thumb-wrap">
+          ${item.thumbnailUrl
+            ? `<img class="yt-thumb-img" src="${escapeHtml(item.thumbnailUrl)}" alt="${escapeHtml(item.title)}" loading="lazy" referrerpolicy="no-referrer">`
+            : ''}
+          <span class="yt-thumb-fallback ${item.thumbnailUrl ? 'hidden' : ''}">🎬</span>
+          ${item.durationSec > 0 ? `<span class="yt-duration-badge">${formatTime(item.durationSec)}</span>` : ''}
+        </div>
+        <div class="yt-info-col">
+          <div class="yt-title">${escapeHtml(item.title)}</div>
+          <div class="yt-meta">
+            <span>📺 ${escapeHtml(item.artist)}</span>
+            ${viewsLabel ? `<span>• ${escapeHtml(viewsLabel)}</span>` : ''}
+          </div>
+        </div>
+        <div class="yt-actions-col">
+          <button class="btn btn-success act-yt-dl-audio" type="button">🎵 Bajar Audio MP3</button>
+          <button class="btn btn-accent act-yt-dl-video" type="button">🎬 Bajar Video MP4</button>
+        </div>
+      </div>
+    `;
+    }).join('');
+
+    resultsBox.querySelectorAll('.yt-result-card').forEach((card) => {
+      const item = items[Number(card.dataset.ytidx)];
+      const img = card.querySelector('.yt-thumb-img');
+      const fallback = card.querySelector('.yt-thumb-fallback');
+      if (img && fallback) {
+        img.addEventListener('error', () => {
+          img.classList.add('hidden');
+          fallback.classList.remove('hidden');
+        });
+      }
+      const audioBtn = card.querySelector('.act-yt-dl-audio');
+      const videoBtn = card.querySelector('.act-yt-dl-video');
+      audioBtn.addEventListener('click', () => handleYoutubeDirectDownload(item, 'audio', audioBtn, videoBtn));
+      videoBtn.addEventListener('click', () => handleYoutubeDirectDownload(item, 'video', videoBtn, audioBtn));
+    });
+  }
+
+  async function executeOnlineSearch(queryText) {
+    const cleanQ = String(queryText || '').trim();
+    if (!cleanQ) {
+      showToast('Escribe el nombre de la canción, grupo o karaoke que quieres buscar.', 'info');
+      return;
+    }
+
+    const resultsBox = document.getElementById('onlineResultsContainer');
+    if (isVideoPlatformUrl(cleanQ)) {
+      renderYoutubeResults([{
+        id: 'yt_direct_link',
+        videoId: '',
+        title: 'Enlace pegado de video',
+        artist: 'Listo para descargar',
+        durationSec: 0,
+        thumbnailUrl: '',
+        videoUrl: cleanQ,
+        viewCount: 0,
+        source: 'youtube',
+      }]);
+      return;
+    }
+
+    resultsBox.innerHTML = `<div class="empty-box">🔍 Buscando "${escapeHtml(cleanQ)}" en YouTube, espera un momento...</div>`;
+
+    if (!helperState.online) {
+      await refreshHelperStatus();
+    }
+
+    const ytRes = await searchYoutubeViaLocalHelper({
+      query: cleanQ,
+      limit: 10,
+      helperUrl: localHelperUrl,
+    });
+
+    if (ytRes.ok && ytRes.results.length > 0) {
+      renderYoutubeResults(ytRes.results);
+      return;
+    }
+
+    const noticeHtml = ytRes.ok
+      ? `<div class="yt-helper-notice">YouTube no mostró resultados para "${escapeHtml(cleanQ)}". Prueba con otras palabras.</div>`
+      : `<div class="yt-helper-notice">ℹ️ ${escapeHtml(ytRes.userMessage)}</div>`;
+
+    const { results, warnings } = await searchAllSources({ query: cleanQ });
     if (results.length === 0) {
       resultsBox.innerHTML = `
+        ${noticeHtml}
         <div class="empty-box">
           <p><strong>No se encontraron resultados ahorita.</strong></p>
-          <p>${escapeHtml(warnings[0] || 'Prueba con otra palabra (por ejemplo: banda, tamborazo, norteño, cumbia) o revisa tu señal de internet.')}</p>
+          <p>${escapeHtml(warnings[0] || 'Prueba con otra palabra o revisa que el Auxiliar de Windows esté encendido.')}</p>
         </div>
       `;
       return;
     }
 
-    resultsBox.innerHTML = results.map((item, idx) => `
+    resultsBox.innerHTML = `${noticeHtml}` + results.map((item, idx) => `
       <div class="song-card" data-ridx="${idx}">
         <div class="song-meta">
           <div class="song-title">${escapeHtml(item.title)}</div>
@@ -967,7 +1131,11 @@ async function initSonideroApp() {
   document.getElementById('onlineSearchForm').addEventListener('submit', (e) => {
     e.preventDefault();
     const q = document.getElementById('onlineSearchInput').value.trim();
-    executeOnlineSearch(q || '__FAMILIA__');
+    if (!q) {
+      showToast('Escribe el nombre de la canción, grupo o karaoke que quieres buscar.', 'info');
+      return;
+    }
+    executeOnlineSearch(q);
   });
 
   document.getElementById('directUrlDownloadBtn').addEventListener('click', async () => {
@@ -995,14 +1163,17 @@ async function initSonideroApp() {
       badge.classList.toggle('offline', !(helperState.online && helperState.ytDlpAvailable));
 
       if (helperState.online && helperState.ytDlpAvailable) {
-        if (helperState.supportsVideo) {
+        if (helperState.supportsSearch && helperState.supportsVideo) {
           badge.textContent = helperState.ffmpegAvailable
-            ? '🟢 Auxiliar de Windows conectado (Audio MP3 y Video MP4)'
-            : '🟢 Auxiliar conectado (Audio y Video — instala FFmpeg para mejor calidad)';
-          hint.textContent = 'Listo: pega un link de YouTube o video público. Elige "Video Completo (MP4)" para Karaoke con letra en pantalla o "Solo Audio (MP3)".';
+            ? '🟢 Auxiliar conectado (Buscador YouTube + MP3 + Video MP4)'
+            : '🟢 Auxiliar conectado (Buscador YouTube — instala FFmpeg para MP3)';
+          hint.textContent = 'Listo: escribe cualquier canción, grupo o karaoke arriba para ver miniaturas de YouTube y bajar Audio MP3 o Video MP4 en 1 clic.';
+        } else if (helperState.supportsVideo) {
+          badge.textContent = '🟢 Auxiliar conectado (Reinicia auxiliar para Buscador YouTube)';
+          hint.textContent = 'Cierra la ventana del Auxiliar y vuelve a abrir "herramienta-windows/iniciar_auxiliar.bat" para buscar directo en YouTube con miniaturas.';
         } else {
-          badge.textContent = '🟢 Auxiliar conectado (Reinicia auxiliar para Video MP4)';
-          hint.textContent = 'Ya funciona para Audio MP3. Para bajar videos completos MP4, cierra la ventana del Auxiliar y vuelve a abrir "herramienta-windows/iniciar_auxiliar.bat".';
+          badge.textContent = '🟢 Auxiliar conectado (Reinicia auxiliar para YouTube y MP4)';
+          hint.textContent = 'Ya funciona para Audio MP3. Para buscar en YouTube con miniaturas y bajar MP4, cierra la ventana del Auxiliar y vuelve a abrir "herramienta-windows/iniciar_auxiliar.bat".';
         }
       } else if (helperState.online && !helperState.ytDlpAvailable) {
         badge.textContent = '🟠 Auxiliar encendido, falta instalar yt-dlp';

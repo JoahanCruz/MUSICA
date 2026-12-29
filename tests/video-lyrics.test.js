@@ -10,6 +10,7 @@ import {
   isDirectVideoUrl,
   audioBufferToWavBytes,
   checkLocalHelperHealth,
+  searchYoutubeViaLocalHelper,
   extractSongViaLocalHelper,
   saveFullVideoBytes,
 } from '../src/audio/video-to-audio.js';
@@ -289,4 +290,74 @@ test('descarga video completo MP4 desde el Auxiliar v1.1.0, avisa si el Auxiliar
   });
   assert.equal(blockedLocal.ok, false);
   assert.equal(blockedLocal.status, 'blocked');
+});
+
+test('busca videos en YouTube con miniaturas vía Auxiliar v1.2.0 y detecta si el Auxiliar está apagado o desactualizado', async () => {
+  const health = await checkLocalHelperHealth({
+    helperUrl: 'http://127.0.0.1:47821',
+    fetchImpl: async () => new Response(JSON.stringify({
+      ok: true,
+      ytDlpAvailable: true,
+      ffmpegAvailable: true,
+      supportsVideo: true,
+      supportsSearch: true,
+      version: '1.2.0',
+    }), { status: 200 }),
+  });
+  assert.equal(health.supportsSearch, true);
+
+  let sentBody = null;
+  const searchRes = await searchYoutubeViaLocalHelper({
+    query: 'el ahuate costeños',
+    limit: 8,
+    helperUrl: 'http://127.0.0.1:47821',
+    fetchImpl: async (u, opts) => {
+      assert.ok(String(u).endsWith('/search'));
+      sentBody = JSON.parse(opts.body);
+      return new Response(JSON.stringify({
+        ok: true,
+        results: [
+          {
+            videoId: 'Fx3vl6i78qY',
+            title: 'El Ahuate',
+            artist: 'Banda los Costeños',
+            durationSec: 234,
+            thumbnailUrl: 'https://i.ytimg.com/vi/Fx3vl6i78qY/mqdefault.jpg',
+            videoUrl: 'https://www.youtube.com/watch?v=Fx3vl6i78qY',
+            viewCount: 2882342,
+          },
+        ],
+      }), { status: 200 });
+    },
+  });
+
+  assert.equal(sentBody.query, 'el ahuate costeños');
+  assert.equal(sentBody.limit, 8);
+  assert.equal(searchRes.ok, true);
+  assert.equal(searchRes.results.length, 1);
+  assert.equal(searchRes.results[0].source, 'youtube');
+  assert.equal(searchRes.results[0].thumbnailUrl, 'https://i.ytimg.com/vi/Fx3vl6i78qY/mqdefault.jpg');
+  assert.equal(searchRes.results[0].videoUrl, 'https://www.youtube.com/watch?v=Fx3vl6i78qY');
+
+  // Auxiliar viejo (404 en /search)
+  const outdated = await searchYoutubeViaLocalHelper({
+    query: 'banda',
+    helperUrl: 'http://127.0.0.1:47821',
+    fetchImpl: async () => new Response(JSON.stringify({ ok: false, error: 'Ruta no encontrada.' }), { status: 404 }),
+  });
+  assert.equal(outdated.ok, false);
+  assert.equal(outdated.status, 'helper_outdated');
+  assert.equal(outdated.results.length, 0);
+
+  // Auxiliar apagado (error de red)
+  const offline = await searchYoutubeViaLocalHelper({
+    query: 'banda',
+    helperUrl: 'http://127.0.0.1:47821',
+    fetchImpl: async () => {
+      throw new Error('Failed to fetch');
+    },
+  });
+  assert.equal(offline.ok, false);
+  assert.equal(offline.status, 'helper_offline');
+  assert.equal(offline.results.length, 0);
 });

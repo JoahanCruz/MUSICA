@@ -1,5 +1,5 @@
 {
-  "version": "1.4.0",
-  "releasedAt": "2026-12-24",
-  "notes": "Soporte completo de Video Karaoke (.mp4 / .webm): descarga videos completos desde YouTube o archivos locales, guárdalos y pásalos completos a memoria USB, y reprodúcelos en pantalla grande o TV."
+  "version": "1.5.0",
+  "releasedAt": "2026-12-28",
+  "notes": "Buscador directo de YouTube con miniaturas en Descargar Música: busca cualquier canción o karaoke y descárgalo en 1 clic como Audio MP3 o Video Completo MP4 sin abrir el navegador."
 }

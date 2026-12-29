@@ -85,8 +85,9 @@ dicen que nací en El Roble
                 data = json.loads(resp.read().decode("utf-8"))
                 self.assertTrue(data["ok"])
                 self.assertEqual(data["service"], "musica-tio-auxiliar")
-                self.assertEqual(data["version"], "1.1.0")
+                self.assertEqual(data["version"], "1.2.0")
                 self.assertTrue(data["supportsVideo"])
+                self.assertTrue(data["supportsSearch"])
 
             # Preflight OPTIONS con solicitud de red privada
             opt_req = urllib.request.Request(
@@ -264,6 +265,114 @@ dicen que nací en El Roble
         finally:
             mod.shutil.which = orig_which
             shutil.rmtree(temp_root, ignore_errors=True)
+
+    def test_search_youtube_videos_returns_thumbnails_and_metadata(self):
+        mod = load_helper_module()
+        orig_find = mod.find_binaries
+        orig_run = mod.subprocess.run
+        recorded_cmds = []
+
+        fake_search_json = {
+            "entries": [
+                {
+                    "id": "Fx3vl6i78qY",
+                    "title": "El Ahuate",
+                    "channel": "Banda los Costeños",
+                    "duration": 234,
+                    "view_count": 2882342,
+                    "url": "https://www.youtube.com/watch?v=Fx3vl6i78qY",
+                    "thumbnails": [
+                        {"url": "https://i.ytimg.com/vi/Fx3vl6i78qY/hq720.jpg?w=360", "width": 360, "height": 202},
+                        {"url": "https://i.ytimg.com/vi/Fx3vl6i78qY/hq720.jpg?w=720", "width": 720, "height": 404},
+                    ],
+                },
+                {
+                    "id": "H60OoN8Y4eQ",
+                    "title": "El Ahuate Karaoke",
+                    "uploader": "Karaoke Banda",
+                    "duration": 238,
+                    "view_count": 45200,
+                    "thumbnails": [],
+                },
+                {
+                    "id": "UC_channel_only",
+                    "title": "Canal Sin Video",
+                    "url": "https://www.youtube.com/@BandaOficial",
+                },
+            ]
+        }
+
+        def fake_run(cmd, **kwargs):
+            recorded_cmds.append(list(cmd))
+
+            class FakeProc:
+                returncode = 0
+                stdout = json.dumps(fake_search_json)
+                stderr = ""
+
+            return FakeProc()
+
+        server = mod.create_server(host="127.0.0.1", port=0)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            mod.find_binaries = lambda: {"yt_dlp": "yt-dlp", "ffmpeg": "ffmpeg"}
+            mod.subprocess.run = fake_run
+
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/search",
+                data=json.dumps({"query": "banda los costeños el ahuate", "limit": 8}).encode("utf-8"),
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "Origin": "https://usuario.github.io",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), "https://usuario.github.io")
+                self.assertEqual(resp.headers.get("Access-Control-Allow-Private-Network"), "true")
+                data = json.loads(resp.read().decode("utf-8"))
+
+            self.assertEqual(len(recorded_cmds), 1)
+            self.assertIn("--flat-playlist", recorded_cmds[0])
+            self.assertIn("--dump-single-json", recorded_cmds[0])
+            self.assertIn("ytsearch8:banda los costeños el ahuate", recorded_cmds[0])
+
+            self.assertTrue(data["ok"])
+            self.assertEqual(len(data["results"]), 2)
+            first = data["results"][0]
+            self.assertEqual(first["videoId"], "Fx3vl6i78qY")
+            self.assertEqual(first["title"], "El Ahuate")
+            self.assertEqual(first["artist"], "Banda los Costeños")
+            self.assertEqual(first["durationSec"], 234)
+            self.assertEqual(first["viewCount"], 2882342)
+            self.assertEqual(first["videoUrl"], "https://www.youtube.com/watch?v=Fx3vl6i78qY")
+            self.assertTrue(first["thumbnailUrl"].startswith("https://"))
+
+            second = data["results"][1]
+            self.assertEqual(second["videoId"], "H60OoN8Y4eQ")
+            self.assertEqual(second["thumbnailUrl"], "https://i.ytimg.com/vi/H60OoN8Y4eQ/mqdefault.jpg")
+
+            # Búsqueda vacía devuelve 400 en español
+            empty_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/search",
+                data=json.dumps({"query": ""}).encode("utf-8"),
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(empty_req, timeout=5)
+            self.assertEqual(ctx.exception.code, 400)
+            err_data = json.loads(ctx.exception.read().decode("utf-8"))
+            self.assertFalse(err_data["ok"])
+            self.assertIn("canción", err_data["error"].lower())
+        finally:
+            mod.find_binaries = orig_find
+            mod.subprocess.run = orig_run
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

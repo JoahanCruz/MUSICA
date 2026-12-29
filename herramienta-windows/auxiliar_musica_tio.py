@@ -25,7 +25,7 @@ import urllib.parse
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 47821
 SERVICE_NAME = "musica-tio-auxiliar"
-SERVICE_VERSION = "1.1.0"
+SERVICE_VERSION = "1.2.0"
 MAX_AUDIO_BYTES = 40 * 1024 * 1024  # 40 MB límite de seguridad para RAM del navegador
 MAX_VIDEO_BYTES = 150 * 1024 * 1024  # 150 MB límite para videos Karaoke MP4 (720p)
 MEDIA_TOKEN_TTL_SEC = 300
@@ -536,6 +536,147 @@ def extract_video_audio_and_lyrics(url, mode="audio"):
             shutil.rmtree(temp_dir, ignore_errors=True)
 
 
+def _pick_best_thumbnail(entry, vid_id):
+    thumbs = entry.get("thumbnails") or []
+    preferred = []
+    fallback = []
+    for t in thumbs:
+        if not isinstance(t, dict):
+            continue
+        url = str(t.get("url") or "").strip()
+        if not (url.startswith("https://") or url.startswith("http://")):
+            continue
+        width = int(t.get("width") or 0)
+        fallback.append(url)
+        if 300 <= width <= 720:
+            preferred.append((width, url))
+    if preferred:
+        preferred.sort(key=lambda pair: pair[0])
+        return preferred[0][1]
+    if fallback:
+        return fallback[-1]
+    if re.fullmatch(r"[A-Za-z0-9_-]{11}", str(vid_id or "")):
+        return f"https://i.ytimg.com/vi/{vid_id}/mqdefault.jpg"
+    return ""
+
+
+def search_youtube_videos(query, limit=10):
+    q = str(query or "").strip()
+    if not q:
+        return 400, {
+            "ok": False,
+            "error": "Escribe el nombre de la canción o grupo que quieres buscar.",
+        }
+    if len(q) > 200 or any(ord(ch) < 32 for ch in q):
+        return 400, {
+            "ok": False,
+            "error": "La búsqueda contiene caracteres no válidos.",
+        }
+    try:
+        clean_limit = max(1, min(20, int(limit or 10)))
+    except (TypeError, ValueError):
+        clean_limit = 10
+
+    bins = find_binaries()
+    yt_dlp = bins["yt_dlp"]
+    if not yt_dlp:
+        return 503, {
+            "ok": False,
+            "error": (
+                "Falta instalar yt-dlp en esta computadora con Windows. "
+                "Ejecuta herramienta-windows/INSTALAR_TODO_AQUI.bat."
+            ),
+        }
+
+    cmd = [
+        yt_dlp,
+        "--flat-playlist",
+        "--dump-single-json",
+        "--no-warnings",
+        "--ignore-errors",
+        "--",
+        f"ytsearch{clean_limit}:{q}",
+    ]
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=35,
+            shell=False,
+        )
+        raw_out = (proc.stdout or "").strip()
+        if not raw_out:
+            return 502, {
+                "ok": False,
+                "error": "YouTube no devolvió resultados en este momento. Revisa tu conexión a internet.",
+            }
+        data = json.loads(raw_out)
+        entries = data.get("entries") or []
+        results = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            vid_id = str(entry.get("id") or "").strip()
+            raw_url = str(entry.get("url") or "").strip()
+            if not vid_id:
+                continue
+            if any(seg in raw_url.lower() for seg in ("/channel/", "/user/", "/@")):
+                continue
+            video_url = (
+                raw_url
+                if raw_url.startswith("http://") or raw_url.startswith("https://")
+                else f"https://www.youtube.com/watch?v={vid_id}"
+            )
+            title = str(entry.get("title") or "").strip()
+            if not title:
+                continue
+            artist = str(
+                entry.get("channel")
+                or entry.get("uploader")
+                or entry.get("creator")
+                or "YouTube"
+            ).strip()
+            try:
+                duration_sec = int(float(entry.get("duration") or 0))
+            except (TypeError, ValueError):
+                duration_sec = 0
+            try:
+                view_count = int(entry.get("view_count") or 0)
+            except (TypeError, ValueError):
+                view_count = 0
+
+            results.append({
+                "videoId": vid_id,
+                "title": title,
+                "artist": artist,
+                "durationSec": max(0, duration_sec),
+                "thumbnailUrl": _pick_best_thumbnail(entry, vid_id),
+                "videoUrl": video_url,
+                "viewCount": max(0, view_count),
+            })
+
+        return 200, {
+            "ok": True,
+            "query": q,
+            "results": results,
+        }
+    except subprocess.TimeoutExpired:
+        return 504, {
+            "ok": False,
+            "error": "La búsqueda en YouTube tardó demasiado por la conexión lenta. Intenta de nuevo.",
+        }
+    except Exception as exc:
+        safe_print(f"[ERROR Búsqueda] {type(exc).__name__}: {exc}")
+        return 502, {
+            "ok": False,
+            "error": "No se pudo completar la búsqueda en YouTube. Revisa tu conexión a internet.",
+        }
+
+
 def make_handler_class():
     class AuxiliarHandler(http.server.BaseHTTPRequestHandler):
         def _send_cors_headers(self):
@@ -570,9 +711,17 @@ def make_handler_class():
                     "service": SERVICE_NAME,
                     "version": SERVICE_VERSION,
                     "supportsVideo": True,
+                    "supportsSearch": True,
                     "ytDlpAvailable": bool(bins["yt_dlp"]),
                     "ffmpegAvailable": bool(bins["ffmpeg"]),
                 })
+                return
+            if path == "/search":
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                q = (qs.get("q") or [""])[0]
+                limit = (qs.get("limit") or ["10"])[0]
+                status_code, payload = search_youtube_videos(q, limit)
+                self._send_json(status_code, payload)
                 return
             if path.startswith("/media/"):
                 token = path[len("/media/"):]
@@ -608,7 +757,7 @@ def make_handler_class():
 
         def do_POST(self):
             path = urllib.parse.urlparse(self.path).path
-            if path != "/extract":
+            if path not in ("/extract", "/search"):
                 self._send_json(404, {"ok": False, "error": "Ruta no encontrada."})
                 return
 
@@ -620,6 +769,14 @@ def make_handler_class():
                 data = json.loads(body)
             except Exception:
                 self._send_json(400, {"ok": False, "error": "La solicitud enviada no es válida."})
+                return
+
+            if path == "/search":
+                status_code, payload = search_youtube_videos(
+                    data.get("query", ""),
+                    limit=data.get("limit", 10),
+                )
+                self._send_json(status_code, payload)
                 return
 
             status_code, payload = extract_video_audio_and_lyrics(

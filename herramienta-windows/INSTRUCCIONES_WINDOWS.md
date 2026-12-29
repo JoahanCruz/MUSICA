@@ -1,6 +1,8 @@
 # 💻 Auxiliar Local para Windows (Audio MP3, Video Karaoke MP4 y Letras)
 
-Esta carpeta te permite que, en la laptop con Windows de tu familiar, la app **Junior Sound** pueda **pegar enlaces de YouTube** (o de otros sitios compatibles), extraer el audio (`.mp3`) y la **letra sincronizada** para Karaoke — **o descargar el video completo (`.mp4` hasta 720p)** para canciones de Karaoke que traen la letra en pantalla — pasar el archivo por el **Escudo Antivirus** y guardarlo en *Mi Música* (y pasarlo completo a memoria USB).
+Esta carpeta te permite que, en la laptop con Windows de tu familiar, la app **Junior Sound** pueda **buscar directamente en YouTube con miniaturas** (sin copiar ni pegar links), descargar el audio (`.mp3`) con **letra sincronizada** o el **video completo (`.mp4` hasta 720p)** para Karaoke, pasar cada archivo por el **Escudo Antivirus** y guardarlo en *Mi Música* (y pasarlo completo a memoria USB).
+
+> **Actualización Auxiliar v1.2.0 (Buscador directo de YouTube):** Si ya tenías instalado el Auxiliar anterior, copia el archivo `auxiliar_musica_tio.py` actualizado (o toda la carpeta `herramienta-windows`) y abre `iniciar_auxiliar.bat` — ahora cierra automáticamente cualquier versión vieja que estuviera corriendo en el puerto `47821`.
 
 > **Actualización sin WinGet (Compatible con Windows 10 1909+):** Ahora **`INSTALAR_TODO_AQUI.bat` NO necesita `winget` ni Microsoft Store ni reiniciar la computadora**. Usa una versión **100% portátil** de **Python 3.11.9**, **yt-dlp** y **FFmpeg** guardada dentro de `herramienta-windows\portable\`.
 
